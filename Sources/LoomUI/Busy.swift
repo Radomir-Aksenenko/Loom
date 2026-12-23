@@ -1,13 +1,6 @@
 import AppKit
 import LoomCore
 
-struct LoomBusyAnnouncement {
-    var active = false
-    var spoken = false
-    var generation = 0
-    var seenGeneration = 0
-}
-
 extension LoomView {
     public static var busyLoadingText = "Loading"
     public static var busyDoneText = "Done"
@@ -27,21 +20,12 @@ extension LoomView {
     func syncBusyAnnouncement() {
         busyAnnouncement.seenGeneration = runtime.busyGeneration
         let busy = runtime.hasBeenBusy && LoomView.containsBusy(runtime.root)
-        guard busy != busyAnnouncement.active else { return }
-        busyAnnouncement.active = busy
-        busyAnnouncement.generation &+= 1
-        if busy {
-            busyAnnouncement.spoken = false
-            let generation = busyAnnouncement.generation
+        if let generation = busyAnnouncement.beginTransition(busy: busy) {
             DispatchQueue.main.asyncAfter(deadline: .now() + LoomView.busyAnnouncementDelay) { [weak self] in
-                guard let self, self.busyAnnouncement.generation == generation, self.busyAnnouncement.active else { return }
-                self.busyAnnouncement.spoken = true
+                guard let self, self.busyAnnouncement.markSpoken(generation: generation) else { return }
                 self.announceBusy(LoomView.busyLoadingText)
             }
-        } else if busyAnnouncement.spoken {
-            busyAnnouncement.spoken = false
-            if window?.attachedSheet != nil { return }
-            if let key = NSApp.keyWindow, key !== window { return }
+        } else if busyAnnouncement.finishIfSpoken(hasAttachedSheet: window?.attachedSheet != nil, isKeyWindow: NSApp.keyWindow == nil || NSApp.keyWindow === window) {
             announceBusy(LoomView.busyDoneText)
         }
     }
@@ -59,26 +43,24 @@ extension LoomView {
 
 public final class LoomSpinnerBinding {
     private let update: (Bool) -> Void
-    private var holders = 0
+    private var counter = LoomSpinnerCounter()
     private var cancellations: [() -> Void] = []
 
     public init(_ update: @escaping (Bool) -> Void) {
         self.update = update
     }
 
-    public var isActive: Bool { holders > 0 }
+    public var isActive: Bool { counter.isActive }
 
     public func holdToken() -> () -> Void {
         assert(Thread.isMainThread)
-        holders += 1
-        if holders == 1 { update(true) }
+        if counter.acquire() { update(true) }
         var held: LoomSpinnerBinding? = self
         return {
             let release = {
                 guard let binding = held else { return }
                 held = nil
-                binding.holders -= 1
-                if binding.holders == 0 { binding.update(false) }
+                if binding.counter.release() { binding.update(false) }
             }
             if Thread.isMainThread { release() } else { DispatchQueue.main.async(execute: release) }
         }

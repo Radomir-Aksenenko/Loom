@@ -13,21 +13,21 @@ enum LoomMotionReach: Equatable {
                 self = .anywhere
                 return
             }
-            switch path {
-            case "opacity", "backgroundColor", "borderColor":
+            switch LoomMotionReachBounds.classify(keyPath: path) {
+            case .inPlace:
                 continue
-            case "transform.rotation.z", "transform.rotation":
+            case .rotation:
                 scale = max(scale ?? 1, 1)
                 continue
-            case "transform.scale":
+            case .scale:
                 guard let peaks = Self.values(animation, as: NSNumber.self) else { break }
-                scale = peaks.reduce(scale ?? 1) { max($0, abs(CGFloat($1.doubleValue))) }
+                scale = LoomMotionReachBounds.mergeScale(scale, peaks: peaks.map(\.doubleValue))
                 continue
-            case "position":
+            case .position:
                 guard let points = Self.values(animation, as: CGPoint.self) else { break }
-                positions = points.reduce(positions) { $0?.union(CGRect(origin: $1, size: .zero)) ?? CGRect(origin: $1, size: .zero) }
+                positions = LoomMotionReachBounds.mergePositions(positions, points: points)
                 continue
-            default:
+            case .unsupported:
                 break
             }
             self = .anywhere
@@ -57,7 +57,7 @@ enum LoomMotionReach: Equatable {
         var first: [Float] = [0, 0], second: [Float] = [0, 0]
         function.getControlPoint(at: 1, values: &first)
         function.getControlPoint(at: 2, values: &second)
-        return (0 ... 1).contains(first[1]) && (0 ... 1).contains(second[1])
+        return LoomMotionReachBounds.staysBetween(controlPoint1Y: first[1], controlPoint2Y: second[1])
     }
 }
 #endif
