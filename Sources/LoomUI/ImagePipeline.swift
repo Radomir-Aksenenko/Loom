@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Accelerate
 import LoomCore
 

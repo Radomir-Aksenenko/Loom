@@ -36,7 +36,8 @@ extension LoomView {
         var skips = 0
         while let skipped = passingNative(owning: current, root: root, point: point) {
             skips += 1
-            guard skips <= 16, let below = nativeHit(below: skipped, point: point, root: root, rootHit: rootHit) else { return skips > 16 ? nil : rootHit }
+            let exceeded = LoomPassThroughGeometry.exceedsSkipLimit(skips)
+            guard !exceeded, let below = nativeHit(below: skipped, point: point, root: root, rootHit: rootHit) else { return exceeded ? nil : rootHit }
             if below === root || below === rootHit || below === self { return below }
             current = below
         }
@@ -62,9 +63,7 @@ extension LoomView {
         while let candidate = ancestor {
             ancestor = candidate.parent
             guard owners.contains(ObjectIdentifier(candidate)), let rect = renderer.layerFrameInRoot(candidate) else { continue }
-            let radius = min(candidate.style.cornerRadius, min(rect.width, rect.height) / 2)
-            let inside = radius > 0 ? CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil).contains(local) : rect.contains(local)
-            if !inside { return true }
+            if !LoomPassThroughGeometry.containsRoundedRect(local, in: rect, cornerRadius: candidate.style.cornerRadius) { return true }
         }
         return false
     }

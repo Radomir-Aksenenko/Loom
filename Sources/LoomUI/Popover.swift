@@ -5,16 +5,16 @@ import LoomLayoutPlans
 extension LoomView {
     fileprivate func visiblePopoverAnchor(_ id: String) -> CGRect? {
         guard !isHiddenOrHasHiddenAncestor, let target = element(id: id), !target.style.hidden else { return nil }
-        var frame = rect(of: target).intersection(visibleRect)
+        var clips: [CGRect] = [visibleRect]
         var ancestor = target.parent
         while let parent = ancestor {
             if parent.style.hidden { return nil }
             if parent.kind.isScroll || (parent.style.clip && !parent.kind.isTransparent) {
-                frame = frame.intersection(rect(of: parent))
+                clips.append(rect(of: parent))
             }
             ancestor = parent.parent
         }
-        return frame.isEmpty ? nil : frame
+        return LoomPopoverGeometry.visibleAnchor(rect(of: target), clips: clips)
     }
 
     @discardableResult
@@ -33,10 +33,6 @@ extension LoomView {
         anchor.observe(modal, closeOnMouseExit: closeOnMouseExit)
         return modal
     }
-}
-
-public enum LoomPopoverEdge: String {
-    case above, below, left, right
 }
 
 final class LoomPopoverAnchor {
@@ -107,7 +103,7 @@ final class LoomPopoverAnchor {
             if let pointer {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                pointer.layer.position = CGPoint(x: frame.minX - body.minX, y: frame.minY - body.minY)
+                pointer.layer.position = LoomPopoverGeometry.arrowPosition(bodyOrigin: body.origin, arrowOrigin: frame.origin)
                 pointer.size = frame.size
                 pointer.set("edge", .string(side))
                 pointer.updateNow()
