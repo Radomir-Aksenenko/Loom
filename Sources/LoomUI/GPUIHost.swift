@@ -3,7 +3,7 @@ import AppKit
 
 enum LoomGPUIRenderer {
     static var shared: ValueTransformer? = {
-        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"], path.hasPrefix("/"),
+        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"], LoomGPUIHostPolicy.isValidBundlePath(path),
               let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else {
             NSLog("Loom GPUI: no renderer at LOOM_GPUI_BUNDLE, windows stay on Core Animation")
             return nil
@@ -63,7 +63,7 @@ final class LoomGPUINativeMask {
 }
 
 final class LoomGPUIWindowSurface {
-    private static let quietFrames = 20
+    private static let quietFrames = LoomGPUIHostPolicy.quietFrameLimit
     private(set) weak var window: NSWindow?
     private var surfaceLayer = LoomGPUIWindowSurface.makeSurfaceLayer()
     private let mask = LoomGPUINativeMask()
@@ -166,8 +166,8 @@ final class LoomGPUIWindowSurface {
         if GPUIFrameLog.enabled { log.add(mirror.statistics, mirror.resources, submit: submitSeconds, bytes: frame.byteCount, surface: handle) }
         mask.apply(frame.natives, to: root)
         guard driven == nil else { return }
-        quiet = changed || frame.animates ? 0 : quiet + 1
-        if quiet < Self.quietFrames { keepRunning() } else { stopClock?(); stopClock = nil }
+        quiet = LoomGPUIHostPolicy.nextQuietCount(changed: changed, animates: frame.animates, currentQuiet: quiet)
+        if LoomGPUIHostPolicy.shouldKeepRunning(quietCount: quiet) { keepRunning() } else { stopClock?(); stopClock = nil }
     }
 
     private func keepRunning() {
@@ -178,18 +178,18 @@ final class LoomGPUIWindowSurface {
     private func place(root: CALayer, in frameLayer: CALayer, scale: CGFloat) -> Bool {
         let siblings = frameLayer.sublayers ?? []
         let index = siblings.firstIndex { $0 === root } ?? 0
-        if index == 0 || siblings[index - 1] !== surfaceLayer { frameLayer.insertSublayer(surfaceLayer, below: root) }
+        if LoomGPUIHostPolicy.needsInsertBelowRoot(siblingIndex: index, previousIsSurface: index > 0 && siblings[index - 1] === surfaceLayer) { frameLayer.insertSublayer(surfaceLayer, below: root) }
         if surfaceLayer.frame != root.frame { surfaceLayer.frame = root.frame }
-        let size = CGSize(width: (root.bounds.width * scale).rounded(), height: (root.bounds.height * scale).rounded())
-        guard size.width >= 1, size.height >= 1 else { return false }
-        if let handle, size == pixels, scale == self.scale { return handle.uint64Value != 0 }
+        let size = LoomGPUIHostPolicy.pixelSize(boundsSize: root.bounds.size, scale: scale)
+        guard LoomGPUIHostPolicy.isValidSurfaceSize(size) else { return false }
+        if let handle, size == pixels, scale == self.scale { return LoomGPUIHostPolicy.isValidHandle(handle.uint64Value) }
         surfaceLayer.contentsScale = scale
         let geometry: [Any] = [Int(size.width), Int(size.height), Double(scale)]
         if let handle {
             guard LoomGPUIRenderer.succeeds(["resize", handle] + geometry) else { return false }
         } else {
             let made = LoomGPUIRenderer.call(["create", surfaceLayer] + geometry) as? NSNumber
-            guard let made, made.uint64Value != 0 else {
+            guard let made, LoomGPUIHostPolicy.isValidHandle(made.uint64Value) else {
                 NSLog("Loom GPUI: no surface for a window, it stays on Core Animation")
                 failed = true
                 mask.remove()
@@ -208,7 +208,7 @@ final class LoomGPUIWindowSurface {
 
 enum LoomGPUIHost {
     static var enabled = ProcessInfo.processInfo.environment["LOOM_BACKEND"] == "gpui"
-    private static let afterCommit = 2_000_001
+    private static let afterCommit = LoomGPUIHostPolicy.afterCommitOrder
     private static var surfaces: [ObjectIdentifier: LoomGPUIWindowSurface] = [:]
     private static var observer: CFRunLoopObserver?
     private static var closing: NSObjectProtocol?
