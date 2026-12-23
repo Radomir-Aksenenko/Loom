@@ -3,7 +3,7 @@ import LoomGeometry
 
 enum LoomScrollMotionPlan {
     static let defaultDuration: Double = 0.35
-    static let defaultScreenRate: Double = 60
+    static let defaultScreenRate: Int = 60
 
     static func shouldCancelActiveNavigation(animated: Bool, duration: Double, hasActiveNavigation: @autoclosure () -> Bool) -> Bool {
         (!animated || duration <= 0) && hasActiveNavigation()
@@ -18,7 +18,7 @@ enum LoomScrollMotionPlan {
         return scrollOffsetY + residualOffsetY()
     }
 
-    static func resolvedScreenRate(_ rate: Double?) -> Double {
+    static func resolvedScreenRate(_ rate: Int?) -> Int {
         rate ?? defaultScreenRate
     }
 }

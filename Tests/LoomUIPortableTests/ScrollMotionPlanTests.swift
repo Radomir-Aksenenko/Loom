@@ -30,7 +30,9 @@ final class ScrollMotionPlanTests: XCTestCase {
         XCTAssertEqual(LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: 100, hasActiveNavigation: true, residualOffsetY: computeResidual()), 115)
         XCTAssertEqual(residualCalls, 1)
 
-        XCTAssertEqual(LoomScrollMotionPlan.resolvedScreenRate(nil), 60)
-        XCTAssertEqual(LoomScrollMotionPlan.resolvedScreenRate(120), 120)
+        let fallbackRate: Int = LoomScrollMotionPlan.resolvedScreenRate(nil)
+        XCTAssertEqual(fallbackRate, 60)
+        let explicitRate: Int = LoomScrollMotionPlan.resolvedScreenRate(120)
+        XCTAssertEqual(explicitRate, 120)
     }
 }
