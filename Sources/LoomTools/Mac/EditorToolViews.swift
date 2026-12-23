@@ -94,9 +94,9 @@ final class DemoToolPane: NSView {
     var text: String {
         get { output.string }
         set {
-            guard EditorToolViewsPolicy.shouldUpdateToolOutput(current: output.string, newValue: newValue) else { return }
+            guard output.string != newValue else { return }
             let para = NSMutableParagraphStyle()
-            para.lineSpacing = EditorToolViewsPolicy.toolOutputLineSpacing
+            para.lineSpacing = 2.5
             output.textStorage?.setAttributedString(NSAttributedString(string: newValue, attributes: [
                 .font: (LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont),
                 .foregroundColor: EditorDesign.text(dark: isDark),
@@ -108,7 +108,7 @@ final class DemoToolPane: NSView {
     func addButton(_ title: String, checked: Bool? = nil, action: @escaping () -> Void) {
         let button = checked.map { _ in NSButton(checkboxWithTitle: title, target: self, action: #selector(act(_:))) }
             ?? NSButton(title: title, target: self, action: #selector(act(_:)))
-        if let checked { button.state = EditorToolViewsPolicy.isCheckboxChecked(checked) ? .on : .off }
+        if let checked { button.state = checked ? .on : .off }
         else { button.bezelStyle = .rounded }
         button.controlSize = .small
         button.font = .systemFont(ofSize: 11, weight: .medium)
@@ -177,7 +177,7 @@ final class SidebarTableView: NSTableView {
     override func mouseMoved(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
         let r = row(at: local)
-        onHoverRow?(EditorToolViewsPolicy.hoveredRowIndex(r))
+        onHoverRow?(r >= 0 ? r : nil)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -228,10 +228,7 @@ final class SidebarItemCellView: NSTableCellView {
     private var isItemSelected = false
 
     var isShowingSecondaryText: Bool {
-        EditorToolViewsPolicy.isShowingSecondaryText(
-            subtitleHidden: subtitleLabel.isHidden,
-            inlineDetailHidden: inlineDetailLabel.isHidden
-        )
+        !subtitleLabel.isHidden || !inlineDetailLabel.isHidden
     }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
@@ -287,7 +284,7 @@ final class SidebarItemCellView: NSTableCellView {
         inlineDetailLabel.stringValue = subtitle
         subtitleLabel.stringValue = subtitle
         iconView.image = EditorDesign.symbolImage(icon, pointSize: 13.5, weight: .medium)
-        toolTip = EditorToolViewsPolicy.itemToolTip(subtitle: subtitle)
+        toolTip = subtitle.isEmpty ? nil : subtitle
         setState(selected: selected, hovered: hovered, dark: dark)
     }
 

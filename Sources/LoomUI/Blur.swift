@@ -8,10 +8,9 @@ extension LoomBlur {
 
     static func setModel(_ l: LoomLayer, _ radius: CGFloat) {
         LoomLayerTransaction.begin(animated: false)
-        switch LoomBlurPolicy.modelAction(hasFilters: l.hasFilters) {
-        case .setValue:
+        if l.hasFilters {
             l.setValue(NSNumber(value: Double(radius)), forKeyPath: keyPath)
-        case .install:
+        } else {
             install(l, radius: radius)
         }
         LoomLayerTransaction.commit()
@@ -29,12 +28,7 @@ extension Renderer {
     func applyBlur(_ l: LoomLayer, _ s: ElementStyle) {
         let target = LoomBlurUpdatePlan.clampedRadius(requested: s.blur, limit: limits.blur)
         guard LoomBlurUpdatePlan.shouldUpdate(target: target, hasFilters: l.hasFilters) else { return }
-        let curve = LoomBlurPolicy.activeCurve(
-            animating: l.animating,
-            curve: l.curve,
-            geometryOnly: l.geometryOnly,
-            actionsDisabled: LoomLayerTransaction.actionsDisabled
-        )
+        let curve = l.animating && l.curve != nil && !l.geometryOnly && !LoomLayerTransaction.actionsDisabled ? l.curve : nil
         let current = LoomBlur.radius(l)
         switch LoomBlurPolicy.updateAction(
             isUnchanged: LoomBlurUpdatePlan.isUnchanged(hasFilters: l.hasFilters, current: current, target: target),

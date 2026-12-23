@@ -5,7 +5,6 @@ public enum EditorToolViewsPolicy {
     public static let rowPillInsetY: CGFloat = 1.5
     public static let rowPillMinimumDimension: CGFloat = 4
     public static let rowPillCornerRadius: CGFloat = 10
-    public static let toolOutputLineSpacing: CGFloat = 2.5
 
     public struct ItemSecondaryVisibility: Equatable, Sendable {
         public let isSubtitleHidden: Bool
@@ -31,10 +30,6 @@ public enum EditorToolViewsPolicy {
         }
     }
 
-    public static func hoveredRowIndex(_ row: Int) -> Int? {
-        row >= 0 ? row : nil
-    }
-
     public static func rowSelectionPill(bounds: CGRect, selected: Bool, hovered: Bool) -> CGRect? {
         guard selected || hovered else { return nil }
         let pill = bounds.insetBy(dx: rowPillInsetX, dy: rowPillInsetY)
@@ -42,14 +37,6 @@ public enum EditorToolViewsPolicy {
             return nil
         }
         return pill
-    }
-
-    public static func isShowingSecondaryText(subtitleHidden: Bool, inlineDetailHidden: Bool) -> Bool {
-        !subtitleHidden || !inlineDetailHidden
-    }
-
-    public static func itemToolTip(subtitle: String) -> String? {
-        subtitle.isEmpty ? nil : subtitle
     }
 
     public static func itemSecondaryVisibility(subtitle: String, selected: Bool, hovered: Bool) -> ItemSecondaryVisibility {
@@ -67,13 +54,5 @@ public enum EditorToolViewsPolicy {
             countText: "\(count)",
             chevronSymbol: collapsed ? "chevron.right" : "chevron.down"
         )
-    }
-
-    public static func shouldUpdateToolOutput(current: String, newValue: String) -> Bool {
-        current != newValue
-    }
-
-    public static func isCheckboxChecked(_ checked: Bool) -> Bool {
-        checked
     }
 }
