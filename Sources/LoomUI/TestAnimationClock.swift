@@ -3,24 +3,29 @@
     private weak var view: LoomView?
     public let framesPerSecond: Int
     public private(set) var frame = 0
-    public var time: Double { Double(frame) / Double(framesPerSecond) }
+    public var time: Double {
+        LoomTestAnimationClockPolicy.elapsedTime(frame: frame, framesPerSecond: framesPerSecond)
+    }
 
     public init?(view: LoomView, framesPerSecond: Int) {
-        guard (1...240).contains(framesPerSecond), !view.committed else { return nil }
+        guard LoomTestAnimationClockPolicy.canInitialize(
+            framesPerSecond: framesPerSecond,
+            viewCommitted: view.committed
+        ) else { return nil }
         self.view = view
         self.framesPerSecond = framesPerSecond
         let clock = view.frameClock ?? LoomFrameClock(view: view)
-        guard !clock.manual else { return nil }
+        guard LoomTestAnimationClockPolicy.canAttachClock(manual: clock.manual) else { return nil }
         view.frameClock = clock
-        clock.useManualTime(period: 1 / Double(framesPerSecond))
+        clock.useManualTime(period: LoomTestAnimationClockPolicy.framePeriod(framesPerSecond: framesPerSecond))
         view.presentManualFrame(clock)
     }
 
     public func advance() {
         guard let view, let clock = view.frameClock else { return }
         view.flushManualFrame()
-        frame += 1
-        view.presentManualFrame(clock, at: 1 + time)
+        frame = LoomTestAnimationClockPolicy.advancedFrame(from: frame)
+        view.presentManualFrame(clock, at: LoomTestAnimationClockPolicy.presentationTimestamp(elapsedTime: time))
     }
 }
 

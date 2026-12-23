@@ -19,11 +19,16 @@ import Foundation
         self.view = view
         clock = view.frameClock ?? LoomFrameClock(view: view)
         view.frameClock = clock
-        clock.drive(period: 1 / Double(max(1, framesPerSecond)), from: start)
+        clock.drive(period: LoomBenchDriverPolicy.framePeriod(framesPerSecond: framesPerSecond), from: start)
         LoomGPUIHost.driven = true
     }
 
-    public static var gpuiAvailable: Bool { LoomGPUIHost.enabled && LoomGPUIRenderer.shared != nil }
+    public static var gpuiAvailable: Bool {
+        LoomBenchDriverPolicy.isGPUIAvailable(
+            enabled: LoomGPUIHost.enabled,
+            hasRenderer: LoomGPUIRenderer.shared != nil
+        )
+    }
 
     public func advance(to target: CFTimeInterval) {
         clock.advanceManual(to: target)
@@ -32,11 +37,23 @@ import Foundation
     public func presentMirror(at time: CFTimeInterval) -> LoomBenchMirrorPass? {
         guard let window = view.window, let surface = LoomGPUIHost.surface(for: window) else { return nil }
         surface.pass(at: time)
-        guard surface.showsFrames else { return nil }
-        let statistics = surface.statistics
-        return LoomBenchMirrorPass(walk: statistics.walkSeconds * 1000, encode: statistics.uploadSeconds * 1000,
-                                   submit: surface.submitSeconds * 1000, visited: statistics.visited, drawn: statistics.drawn,
-                                   submissions: surface.submissions)
+        guard let metrics = LoomBenchDriverPolicy.mirrorMetrics(
+            showsFrames: surface.showsFrames,
+            metrics: { () -> LoomBenchDriverPolicy.MirrorMetrics in
+                let statistics = surface.statistics
+                return LoomBenchDriverPolicy.mirrorMetrics(
+                    walkSeconds: statistics.walkSeconds,
+                    uploadSeconds: statistics.uploadSeconds,
+                    submitSeconds: surface.submitSeconds,
+                    visited: statistics.visited,
+                    drawn: statistics.drawn,
+                    submissions: surface.submissions
+                )
+            }()
+        ) else { return nil }
+        return LoomBenchMirrorPass(walk: metrics.walk, encode: metrics.encode,
+                                   submit: metrics.submit, visited: metrics.visited, drawn: metrics.drawn,
+                                   submissions: metrics.submissions)
     }
 
     public func takeEncodingTimes() -> [Double]? { view.window.flatMap(LoomGPUIHost.surface)?.takeEncodingTimes() }

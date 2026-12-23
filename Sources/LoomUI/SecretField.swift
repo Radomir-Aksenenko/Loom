@@ -25,16 +25,16 @@ extension LoomView {
     public func bindSecretField(_ name: String, _ field: LoomSecretField) {
         let previous = secretFields.updateValue(field, forKey: name)
         for (id, control) in natives {
-            guard let input = control as? LoomSecretInput, let e = renderer.controls[id], e.style.secretField == name else { continue }
+            guard let input = control as? LoomSecretInput, let e = renderer.controls[id], LoomSecretFieldPolicy.matchesBoundName(e.style.secretField, boundName: name) else { continue }
             previous?.detach(input)
             field.attach(input, in: self)
         }
         for (id, input) in fallbackSecrets {
-            guard let e = renderer.controls[id], e.style.secretField == name else { continue }
+            guard let e = renderer.controls[id], LoomSecretFieldPolicy.matchesBoundName(e.style.secretField, boundName: name) else { continue }
             previous?.detach(input)
             field.attach(input, in: self)
         }
-        for (_, e) in renderer.controls where e.kind == .codeField && e.style.secretField == name {
+        for (_, e) in renderer.controls where LoomSecretFieldPolicy.matchesBoundCodeField(isCodeField: e.kind == .codeField, elementSecretField: e.style.secretField, boundName: name) {
             guard let cells = e.renderObject as? CodeFieldLayer else { continue }
             cells.view = self
             previous?.detach(cells)
@@ -51,12 +51,12 @@ extension LoomView {
 
     func attachSecretField(_ e: Element, _ control: LoomNativeControl) {
         let name = e.style.secretField
-        guard !name.isEmpty, let input = control as? LoomSecretInput else { return }
+        guard LoomSecretFieldPolicy.shouldAttachSecretField(named: name), let input = control as? LoomSecretInput else { return }
         secretField(name).attach(input, in: self)
     }
 
     func attachFallbackSecret(_ e: Element, _ field: LoomSecretTextHost, id: ObjectIdentifier) {
-        guard !e.style.secretField.isEmpty else { return }
+        guard LoomSecretFieldPolicy.shouldAttachSecretField(named: e.style.secretField) else { return }
         let input = LoomFieldSecretInput(field: field) { [weak self, weak e] text in
             guard let self, let e else { return }
             self.performSecretSubmit(e, text)
@@ -77,11 +77,20 @@ extension LoomView {
 
     fileprivate func focusSecret(_ target: LoomFocusTarget?, in host: LoomHost?) -> Bool {
         guard !isPassivePreview, let target, let window = host?.appKitView?.window else { return false }
-        return window.focusTarget === target || window.makeFirstResponder(target)
+        return LoomSecretFieldPolicy.resolveFocus(
+            isPassivePreview: isPassivePreview,
+            isAlreadyFocused: window.focusTarget === target,
+            requestFocus: window.makeFirstResponder(target)
+        )
     }
 
     @_spi(LoomTools) public func automationTypeSecret(_ input: String, into element: Element) -> Bool {
-        guard automationVisible(element), !element.style.disabled, element.kind == .textField || element.kind == .codeField else { return false }
+        guard LoomSecretFieldPolicy.canAutomationType(
+            isVisible: automationVisible(element),
+            isDisabled: element.style.disabled,
+            isTextField: element.kind == .textField,
+            isCodeField: element.kind == .codeField
+        ) else { return false }
         let holder: LoomSecretHolder?
         if element.kind == .codeField {
             holder = element.renderObject as? CodeFieldLayer
@@ -89,7 +98,7 @@ extension LoomView {
             holder = (materialize(element) as? LoomSecretInput) ?? fallbackSecrets[ObjectIdentifier(element)]
         }
         guard let holder else { return false }
-        holder.setSecretText(holder.secretText + input)
+        holder.setSecretText(LoomSecretFieldPolicy.appendedSecretText(existing: holder.secretText, input: input))
         performSecretEdit(element, .string(holder.secretText))
         return true
     }

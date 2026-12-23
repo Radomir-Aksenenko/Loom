@@ -33,8 +33,11 @@ public enum LoomHaptics {
     static var uptime: Double { ProcessInfo.processInfo.systemUptime }
 
     static func isPresented(_ view: LoomView) -> Bool {
-        if let presentedOverride { return presentedOverride }
-        return LoomApplicationActivity.isActive && view.loomIsVisible
+        LoomHapticsPolicy.isPresented(
+            override: presentedOverride,
+            isActive: LoomApplicationActivity.isActive,
+            isVisible: view.loomIsVisible
+        )
     }
 }
 
@@ -59,8 +62,11 @@ extension LoomView {
 
     private func admitHapticCall(_ state: LoomHapticState) -> Bool {
         let runtime = self.runtime
-        return state.gate.admitCall(directInput: runtime.isHandlingDirectInput, actions: runtime.userActions,
-                                    actionAge: LoomHaptics.uptime - runtime.userActionUptime)
+        return state.gate.admitCall(
+            directInput: runtime.isHandlingDirectInput,
+            actions: runtime.userActions,
+            actionAge: LoomHapticsPolicy.actionAge(uptime: LoomHaptics.uptime, userActionUptime: runtime.userActionUptime)
+        )
     }
 
     func playHaptic(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
@@ -74,16 +80,22 @@ extension LoomView {
         guard LoomHaptics.isPresented(self) else { return }
         let state = hapticStateForBudget
         let steps = LoomHapticGate.steps(value, budget: state.gate.budget)
-        guard !steps.isEmpty, admitHapticCall(state) else { return }
-        state.pattern += 1
+        guard LoomHapticsPolicy.shouldStartPattern(stepCount: steps.count, admitCall: admitHapticCall(state)) else { return }
+        state.pattern = LoomHapticsPolicy.nextPatternGeneration(state.pattern)
         let pattern = state.pattern
         for step in steps {
-            guard step.delay > 0 else {
+            guard LoomHapticsPolicy.shouldScheduleStep(delay: step.delay) else {
                 performHaptic(step.kind, timing: .now, state: state)
                 continue
             }
             LoomHaptics.schedule(step.delay) { [weak self, weak state] in
-                guard let self, let state, self.hapticState === state, state.pattern == pattern, LoomHaptics.isPresented(self) else { return }
+                guard let self, let state,
+                      LoomHapticsPolicy.shouldPerformScheduledStep(
+                          isCurrentState: self.hapticState === state,
+                          statePattern: state.pattern,
+                          scheduledPattern: pattern,
+                          isPresented: LoomHaptics.isPresented(self)
+                      ) else { return }
                 self.performHaptic(step.kind, timing: .now, state: state)
             }
         }
