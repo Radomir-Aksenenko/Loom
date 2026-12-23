@@ -113,8 +113,20 @@ bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float
 bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPixels;
 bool loom_pattern_paint(uint32_t id, uint32_t mode, bool linear, float x, float y, float w, float h, float tx, float ty, float tw, float th, uint32_t columns, float tl, float tr, float br, float bl, float opacity);
+typedef struct { float blur, saturation, brightness, edge, opacity; uint32_t tone, darken, tint; } LoomBackdrop;
+typedef struct { const float *_Nonnull data; size_t length; } LoomLevels;
+bool loom_backdrop(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, LoomLevels levels);
+static inline bool loom_backdrop_paint(float x, float y, float w, float h, float tl, float tr, float br, float bl, LoomBackdrop look, const float *_Nonnull levels, size_t count) {
+    return loom_backdrop(x, y, w, h, tl, tr, br, bl, look, (LoomLevels){levels, count});
+}
 void loom_blur_begin(void);
 bool loom_blur_end(float sigma);
+typedef struct { const float *_Nonnull data; size_t length; } LoomBendValues;
+void loom_bend_begin(void);
+bool loom_bend_end(float height, float fade, float above, LoomBendValues geometry, LoomBendValues alphas);
+static inline bool loom_bend_finish(float height, float fade, float above, const float *_Nonnull geometry, size_t count, const float *_Nonnull alphas, size_t stops) {
+    return loom_bend_end(height, fade, above, (LoomBendValues){geometry, count}, (LoomBendValues){alphas, stops});
+}
 bool loom_pixels_paint(LoomPixels bgra, uint32_t width, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 static inline bool loom_pixels_draw(const uint8_t *_Nonnull data, size_t length, uint32_t width, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) {
     return length > 0 && loom_pixels_paint((LoomPixels){data, length}, width, x, y, w, h, ix, iy, iw, ih, tl, tr, br, bl, opacity);
@@ -193,6 +205,8 @@ void loom_notify_icon_item(uint32_t depth, uint32_t command, uint32_t flags, con
 bool loom_notify_icon_add(uint32_t id);
 bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
+bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
+void loom_taskbar_flash(uint32_t times);
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 bool loom_workspace_reveal(const char *_Nonnull folder, const char *_Nonnull paths);
 bool loom_workspace_open(const char *_Nonnull path);
@@ -225,6 +239,12 @@ void loom_sound_beep(void);
 uint32_t loom_sound_play(LoomClipboardBytes bytes, float volume);
 void loom_sound_volume(uint32_t id, float volume);
 void loom_sound_stop(uint32_t id);
+bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
+uint32_t loom_toasts_setting(void);
+bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);
+bool loom_toasts_list(const char *_Nonnull group, void (*_Nonnull shown)(const char *_Nonnull tag));
+void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);
+void loom_toasts_clear(void);
 size_t loom_clipboard_size(uint32_t kind);
 bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
@@ -282,6 +302,8 @@ void loom_tray_command(int32_t id, int32_t parent, const char *_Nonnull label, b
 void loom_tray_publish(const char *_Nonnull id, const char *_Nonnull title, const char *_Nonnull icon, const char *_Nonnull tooltip);
 bool loom_tray_register(void);
 void loom_tray_withdraw(void);
+bool loom_launcher_connect(void (*_Nonnull restarted)(void));
+bool loom_launcher_update(const char *_Nonnull uri, int64_t count);
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;

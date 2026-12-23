@@ -11,11 +11,15 @@ enum GlassSetting {
     static var environment = ProcessInfo.processInfo.environment["LOOM_GLASS"].flatMap(GlassBackend.init)
     static var supported: () -> Bool = { loom_glass_supported() }
 
+    static var reducesTransparency = false
+
     static var wanted: GlassBackend { requested ?? environment ?? .gpui }
-    static var active: GlassBackend { wanted == .gpui && supported() ? .gpui : .flat }
+    static var active: GlassBackend { wanted == .gpui && !reducesTransparency && supported() ? .gpui : .flat }
 
     static var summary: String {
-        wanted == active ? "glass: \(active.rawValue)" : "glass: \(active.rawValue), this renderer has no effects for \(wanted.rawValue)"
+        guard wanted != active else { return "glass: \(active.rawValue)" }
+        let reason = reducesTransparency ? "the system reduces transparency" : "this renderer has no effects for \(wanted.rawValue)"
+        return "glass: \(active.rawValue), \(reason)"
     }
 
     private static var reported: String?
@@ -48,6 +52,23 @@ extension MetalGlassLook {
         return fields["material"]?.text == "glass" && fields["look"]?.text != "baked"
     }
 
+    static func isBaked(_ value: Value) -> Bool {
+        guard let fields = value.fields else { return false }
+        return fields["material"]?.text == "glass" && fields["look"]?.text == "baked"
+    }
+
+    static func tint(_ named: Value, _ palette: Palette, alpha: Double?) -> Ink {
+        var tint: Ink
+        if let parts = named.asList, parts.count == 3 || parts.count == 4 {
+            let c = parts.map { part in part.asDouble.map { $0.isNaN ? 0 : max(0, min(1, $0)) } ?? 0 }
+            tint = Ink(c[0], c[1], c[2], c.count == 4 ? c[3] : 1)
+        } else {
+            tint = palette.ink(ColorRef(named), "card")
+        }
+        if let alpha, !alpha.isNaN { tint.a = max(0, min(1, alpha)) }
+        return tint
+    }
+
     static func interactive(_ e: Element) -> Bool {
         isGlass(e.style.backdrop) && e.style.backdrop.fields?["interactive"]?.isTruthy == true
     }
@@ -56,15 +77,8 @@ extension MetalGlassLook {
         let value = e.style.backdrop
         guard isGlass(value) else { return nil }
         return GlassLook(value, cornerRadius: e.style.cornerRadius, dark: appearance(value, palette), keyWindow: keyWindow, interacting: pressed && interactive(e)) { named, alpha in
-            var tint: Ink
-            if let parts = named.asList, parts.count == 3 || parts.count == 4 {
-                let c = parts.map { max(0, min(1, $0.asDouble ?? 0)) }
-                tint = Ink(c[0], c[1], c[2], c.count == 4 ? c[3] : 1)
-            } else {
-                tint = palette.ink(ColorRef(named), "card")
-            }
-            if let alpha { tint.a = max(0, min(1, alpha)) }
-            return [tint.r, tint.g, tint.b, tint.a]
+            let ink = Self.tint(named, palette, alpha: alpha)
+            return [ink.r, ink.g, ink.b, ink.a]
         }
     }
 

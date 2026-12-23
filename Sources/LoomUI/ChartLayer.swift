@@ -100,12 +100,10 @@ final class ChartLayer: LoomLayer {
 
     var isAnimating: Bool { stopFrames != nil }
 
-    var isEffectivelyZoomed: Bool { options.zoomed || pieZoom != nil }
+    var isEffectivelyZoomed: Bool { LoomChartLayerPlan.isEffectivelyZoomed(optionsZoomed: options.zoomed, hasPieZoom: pieZoom != nil) }
 
     var effectiveType: ChartType {
-        if pieZoom != nil { return .pie }
-        if options.style == .glassFill && chartType == .line { return .area }
-        return chartType
+        LoomChartLayerPlan.effectiveType(hasPieZoom: pieZoom != nil, isGlassFill: options.style == .glassFill, chartType: chartType)
     }
 
     var effectiveRange: ClosedRange<Double> {
@@ -116,7 +114,7 @@ final class ChartLayer: LoomLayer {
     private var pieHover: ChartMotion.PieHover? {
         effectiveType == .pie ? ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: hoveredPieSlice) : nil
     }
-    private var leadingInterval: Double { effectiveType.usesTrailingBuckets ? data.stepInterval : 0 }
+    private var leadingInterval: Double { LoomChartLayerPlan.leadingInterval(usesTrailingBuckets: effectiveType.usesTrailingBuckets, stepInterval: data.stepInterval) }
     private var plotXMin: Double { data.xMin - leadingInterval }
 
     func reset() {
@@ -199,6 +197,7 @@ final class ChartLayer: LoomLayer {
         if change.changedData {
             pieZoom = nil
             clearHover()
+            lastTooltipKey = nil
             axes.invalidate()
             lastPlotKey = nil
             invalidatePlot()
@@ -478,7 +477,7 @@ final class ChartLayer: LoomLayer {
         }()
         layer.isHidden = false
         let scale = max(1, contentsScale)
-        if let rendered = ChartTextCache.label(options.error, size: 13, weight: .regular, color: palette.secondary, scale: scale, space: rasterSpace) {
+        if let rendered = ChartTextCache.label(options.error, size: 13, weight: .regular, color: palette.secondary, scale: scale, space: rasterSpace, maxWidth: bounds.width - 32) {
             layer.contents = rendered.image
             layer.contentsScale = scale
             layer.frame = ChartPresentationLayout.errorLabelFrame(bounds: bounds, labelSize: rendered.size)
@@ -924,8 +923,7 @@ final class ChartLayer: LoomLayer {
             type: effectiveType,
             zoomable: options.zoomable || (effectiveType == .percent && options.zoomToPie),
             zoomed: isEffectivelyZoomed,
-            currency: options.currency,
-            rate: options.rate,
+            options: options,
             visibleMask: visibleMask,
             themeIdentity: theme.identity,
             scale: scale

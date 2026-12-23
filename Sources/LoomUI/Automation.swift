@@ -144,12 +144,7 @@ extension LoomView {
 
     @_spi(LoomTools) public func snapshotImage(scale: CGFloat, drawsNativeControls: Bool = false, space: CGColorSpace = LoomRasterSpace.sRGB) -> CGImage? {
         let size = bounds.size
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, scale.isFinite, scale > 0 else { return nil }
-        let scale = min(scale, 8192 / size.width, 8192 / size.height, (16_777_216 / (size.width * size.height)).squareRoot())
-        let width = (size.width * scale).rounded(.down)
-        let height = (size.height * scale).rounded(.down)
-        guard (1...8192).contains(width), (1...8192).contains(height), width * height <= 16_777_216 else { return nil }
-        let w = Int(width), h = Int(height)
+        guard let (w, h, scale) = AutomationSnapshotPlan.viewPixels(size: size, scale: scale) else { return nil }
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.setFillColor(theme.color(nil, default: "background"))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
@@ -235,15 +230,11 @@ extension LoomView {
         func visit(_ layer: CALayer) {
             guard let sublayers = layer.sublayers else { return }
             sublayers.forEach(visit)
-            guard sublayers.contains(where: { $0.zPosition != 0 }) else { return }
-            let ordered = sublayers.enumerated().sorted { a, b in
-                a.element.zPosition != b.element.zPosition ? a.element.zPosition < b.element.zPosition : a.offset < b.offset
-            }.map(\.element)
-            guard ordered != sublayers else { return }
+            guard let order = AutomationSnapshotPlan.changedOrder(zPositions: sublayers.map { Double($0.zPosition) }) else { return }
             changed.append((layer, sublayers))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer.sublayers = ordered
+            layer.sublayers = order.map { sublayers[$0] }
             CATransaction.commit()
         }
         visit(root)
@@ -283,36 +274,17 @@ extension LoomView {
 
 
 extension LoomView {
-    @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool {
-        let frame = AutomationInspectionPolicy.clippedFrame(element, bounds: bounds, drawnFrameInRoot: drawnFrameInRoot)
-        return !frame.isNull && !frame.isEmpty
+    private func reach(_ element: Element) -> LoomElementReach {
+        LoomElementReach(element, in: bounds) { self.drawnFrameInRoot($0) }
     }
 
+    private static let reachAdvice = LoomElementReach.Advice(outside: "scroll to it with scroll(…) or set width and height in the mock file",
+                                                             clipped: "scroll to it with scroll(…, id:)")
+
+    @_spi(LoomTools) public func automationVisible(_ element: Element) -> Bool { reach(element).isVisible }
+
     @_spi(LoomTools) public func automationHiddenReason(_ element: Element) -> String? {
-        guard !automationVisible(element) else { return nil }
-        var ancestor: Element? = element
-        while let current = ancestor {
-            if current.style.hidden || current.style.opacity <= 0 {
-                let name = current === element ? "it is" : (current.style.id.isEmpty ? "a view around it is" : "#\(current.style.id) around it is")
-                return "\(name) hidden or fully transparent"
-            }
-            ancestor = current.parent
-        }
-        let frame = drawnFrameInRoot(element)
-        let describe = AutomationInspectionPolicy.describeRect
-        if frame.isEmpty { return "it has no size (\(describe(frame)))" }
-        if frame.intersection(bounds).isEmpty {
-            return "it is outside the \(Int(bounds.width))×\(Int(bounds.height)) viewport (\(describe(frame))); scroll to it with scroll(…) or set width and height in the mock file"
-        }
-        ancestor = element.parent
-        while let current = ancestor {
-            if current.kind.isScroll || current.style.clip, frame.intersection(drawnFrameInRoot(current)).isEmpty {
-                let name = current.style.id.isEmpty ? (current.kind.isScroll ? "its scroll view" : "a clipping view around it") : "#\(current.style.id)"
-                return "it is clipped by \(name) (\(describe(frame))); scroll to it with scroll(…, id:)"
-            }
-            ancestor = current.parent
-        }
-        return "it is not visible (\(describe(frame)))"
+        reach(element).hiddenReason(Self.reachAdvice)
     }
 
     @_spi(LoomTools) public func automationSelect(_ element: Element, index: Int) -> Bool {
@@ -348,12 +320,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationTapProblem(_ element: Element) -> String? {
-        if let hidden = automationHiddenReason(element) { return hidden }
-        if element.style.disabled && element.kind == .button { return nil }
-        guard isInteractive(element) || element.style.disabled else {
-            return "it does not respond to taps; give it .onTap { … }, or tap the Button, Toggle or other control itself"
-        }
-        return nil
+        reach(element).tapProblem(Self.reachAdvice, responds: isInteractive)
     }
 
     @_spi(LoomTools) public func developerTapTarget(at point: CGPoint) -> Element? {
@@ -383,25 +350,10 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
-        let keys: [String: (UInt16, String)] = [
-            "tab": (48, "\t"), "space": (49, " "), "return": (36, "\r"), "enter": (76, "\r"),
-            "escape": (53, "\u{1b}"), "left": (123, "\u{f702}"), "right": (124, "\u{f703}"),
-            "down": (125, "\u{f701}"), "up": (126, "\u{f700}"), "delete": (51, "\u{7f}"),
-            "pageup": (116, "\u{f72c}"), "pagedown": (121, "\u{f72d}"), "home": (115, "\u{f729}"), "end": (119, "\u{f72b}"),
-            "forwarddelete": (117, "\u{f728}")
-        ]
-        let letters = Array("asdfhgzxcv_bqweryt123465_97_80_ou_ip_lj_k____nm")
-        let parts = name.lowercased().split(separator: "+").map(String.init)
-        guard let key = parts.last, let (code, text) = keys[key] ?? (key.count == 1 && key != "_" ? letters.firstIndex(of: Character(key)).map { (UInt16($0), key) } : nil) else { return false }
-        let modifiers: [String: NSEvent.ModifierFlags] = ["shift": .shift, "cmd": .command, "ctrl": .control, "option": .option]
-        var flags: NSEvent.ModifierFlags = []
-        for part in parts.dropLast() {
-            guard let flag = modifiers[part] else { return false }
-            flags.insert(flag)
-        }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: text,
-                                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) else { return false }
+        guard let chord = LoomKeyChord(name) else { return false }
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
+                                          windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
+                                          charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
         keyDown(with: event)
         return true
     }

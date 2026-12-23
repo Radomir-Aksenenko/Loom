@@ -31,6 +31,19 @@ final class TextCacheLRUTests: XCTestCase {
         XCTAssertGreaterThan(narrow.lines.count, 1)
     }
 
+    func testSpanTextCountsTowardTheUnitLimit() {
+        let ts = TextSystem(theme: .light)
+        ts.sharedBoxes = nil
+        ts.cacheUnitLimit = 600
+        let keys = ["a", "b"].map { letter -> TextKey in
+            var long = key("")
+            long.spans = .list([.record(["text": .string(String(repeating: letter, count: 500)), "color": .string("accent")])])
+            return long
+        }
+        for long in keys { XCTAssertEqual(layoutsFor(ts, long), 1) }
+        XCTAssertEqual(layoutsFor(ts, keys[0]), 1)
+    }
+
     func testEvictsTheLeastRecentlyUsedKey() {
         let ts = TextSystem(theme: .light)
         ts.sharedBoxes = nil
@@ -45,6 +58,25 @@ final class TextCacheLRUTests: XCTestCase {
         XCTAssertEqual(layoutsFor(ts, key("b")), 1)
         XCTAssertEqual(ts.evictions, 2)
         XCTAssertEqual(layoutsFor(ts, key("a")), 1, "a was the oldest when b came back")
+    }
+
+    func testRichSpansCountAgainstTheTextBudget() {
+        let ts = TextSystem(theme: .light)
+        ts.sharedBoxes = nil
+        ts.cacheUnitLimit = 100
+        func version(_ text: String) -> TextKey {
+            var rich = key("")
+            let half = Value.record(["text": .string(String(repeating: text, count: 30))])
+            rich.spans = .list([half, half])
+            return rich
+        }
+        XCTAssertEqual(layoutsFor(ts, key("Plain")), 1)
+        XCTAssertEqual(layoutsFor(ts, version("a")), 1)
+        XCTAssertEqual(layoutsFor(ts, version("b")), 1)
+        XCTAssertEqual(ts.evictions, 1)
+        XCTAssertEqual(layoutsFor(ts, key("Plain")), 0, "rich text never pushes plain text out")
+        XCTAssertEqual(layoutsFor(ts, version("b")), 0)
+        XCTAssertEqual(layoutsFor(ts, version("a")), 1)
     }
 
     func testKeysThatHashAlikeStayDistinct() {
