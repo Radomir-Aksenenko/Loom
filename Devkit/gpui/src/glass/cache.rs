@@ -2,7 +2,8 @@ use gpui::{EffectContents, EffectImage, EffectTexture};
 use std::rc::Rc;
 
 pub const MAX_ENTRIES: usize = 128;
-pub const MAX_COST: u64 = 256 << 20;
+pub const MAX_COST: u64 = 32 << 20;
+pub const IDLE_TICKS: u64 = 128;
 
 pub struct Fresh {
     pub id: u64,
@@ -200,6 +201,15 @@ impl Cache {
                 self.link(self.entries.len() - 1);
             }
         }
+        let tick = self.tick;
+        let mut index = 0;
+        while index < self.entries.len() {
+            if tick.saturating_sub(self.entries[index].used) > IDLE_TICKS {
+                self.remove(index);
+            } else {
+                index += 1;
+            }
+        }
         while self.entries.len() > MAX_ENTRIES || self.cost > MAX_COST {
             let oldest = self
                 .entries
@@ -229,5 +239,67 @@ impl Cache {
     #[cfg(test)]
     pub fn totals(&self) -> (usize, u64) {
         (self.entries.len(), self.cost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{EffectFormat, EffectTexture};
+
+    fn entry(id: u64, cost: u64) -> (Fresh, std::rc::Weak<EffectImage>) {
+        let image = Rc::new(EffectImage {
+            texture: EffectTexture {
+                size: [4, 4],
+                format: EffectFormat::Rgba8Unorm,
+                mip_levels: 1,
+            },
+            contents: EffectContents::Pixels(vec![0; 64]),
+        });
+        let weak = Rc::downgrade(&image);
+        (
+            Fresh {
+                id,
+                definition: Box::new([]),
+                dependencies: Box::new([]),
+                texture_bytes: 64,
+                step_count: 1,
+                cost,
+                image,
+            },
+            weak,
+        )
+    }
+
+    #[test]
+    fn evicts_idle_entries_and_releases_image_rc() {
+        let mut cache = Cache::default();
+        let (active, active_weak) = entry(1, 1024);
+        let (stale, stale_weak) = entry(2, 1024);
+        let mut fresh = vec![active, stale];
+        cache.commit(&[1, 2], &mut fresh);
+        assert_eq!(cache.totals(), (2, 2048));
+        for _ in 0..=IDLE_TICKS {
+            cache.commit(&[1], &mut fresh);
+        }
+        assert_eq!(cache.totals(), (1, 1024));
+        assert!(active_weak.upgrade().is_some());
+        assert!(stale_weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn caps_cost_at_max_cost_and_evicts_oldest() {
+        let mut cache = Cache::default();
+        let chunk = 20 << 20;
+        let (first, first_weak) = entry(1, chunk);
+        let mut fresh = vec![first];
+        cache.commit(&[1], &mut fresh);
+        let (second, second_weak) = entry(2, chunk);
+        fresh.push(second);
+        cache.commit(&[2], &mut fresh);
+        assert_eq!(cache.totals(), (1, chunk));
+        assert!(first_weak.upgrade().is_none());
+        assert!(second_weak.upgrade().is_some());
+        assert!(MAX_COST < 2 * chunk);
     }
 }
