@@ -72,7 +72,9 @@ final class WallpaperTests: XCTestCase {
         XCTAssertNotEqual(middle.bytes, still)
         XCTAssertEqual(end.bytes, still)
         XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(2, duration: 0), in: size, at: 12)).moving)
-        XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(3), in: CGSize(width: 200, height: 100), at: 13)).moving)
+        XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(3, duration: .infinity), in: size, at: 13)).moving)
+        XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(4, duration: .nan), in: size, at: 14)).moving)
+        XCTAssertFalse(try XCTUnwrap(motion.picture(try swirl(5), in: CGSize(width: 200, height: 100), at: 15)).moving)
     }
 
     func testRetargetingStartsAtTheCurrentSwirlAndResizingKeepsItsClock() throws {

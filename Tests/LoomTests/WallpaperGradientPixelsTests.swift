@@ -104,4 +104,58 @@ final class WallpaperGradientPixelsTests: XCTestCase {
         XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 10_000, height: 600), image: CGSize(width: 1, height: 600), tiled: true).count, 256)
         XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 100, height: 100), image: .zero, tiled: true), [])
     }
+
+    func testDurationParsingAndMorphNormalization() {
+        XCTAssertEqual(LoomWallpaperGradient.parsedDuration(nil), LoomWallpaperGradient.defaultDuration)
+        XCTAssertEqual(LoomWallpaperGradient.parsedDuration(.null), LoomWallpaperGradient.defaultDuration)
+        XCTAssertEqual(LoomWallpaperGradient.parsedDuration(.double(0.75)), 0.75)
+        XCTAssertEqual(LoomWallpaperGradient.parsedDuration(.double(.nan)), 0)
+        XCTAssertEqual(LoomWallpaperGradient.parsedDuration(.double(.infinity)), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(0.001), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(0.002), 0.002)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(-1), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(.nan), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(.infinity), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(120), 60)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(10, limit: 4), 4)
+        XCTAssertEqual(LoomWallpaperGradient.morphDuration(10, limit: .nan), 10)
+        XCTAssertFalse(LoomWallpaperGradient.shouldMorph(duration: 0.5, reducesMotion: true))
+        XCTAssertFalse(LoomWallpaperGradient.shouldMorph(duration: .infinity, reducesMotion: false))
+        XCTAssertTrue(LoomWallpaperGradient.shouldMorph(duration: 0.5, reducesMotion: false))
+    }
+
+    func testMorphStepAndGradientPlanAndTileFrames() {
+        let steps: [CGFloat] = [0, 0.5, 1]
+        XCTAssertNil(LoomWallpaperGradient.morphStep(in: [], elapsed: 0.1, duration: 1))
+        XCTAssertNil(LoomWallpaperGradient.morphStep(in: steps, elapsed: 0.1, duration: 0))
+        XCTAssertNil(LoomWallpaperGradient.morphStep(in: steps, elapsed: 0.1, duration: .infinity))
+        XCTAssertEqual(LoomWallpaperGradient.morphStep(in: steps, elapsed: -0.2, duration: 1), 0)
+        XCTAssertEqual(LoomWallpaperGradient.morphStep(in: steps, elapsed: 0.25, duration: 1), 0.25)
+        XCTAssertNil(LoomWallpaperGradient.morphStep(in: steps, elapsed: 1, duration: 1))
+
+        let bounds = CGSize(width: 200, height: 300)
+        let size = LoomWallpaperGradient.imageSize(bounds)
+        XCTAssertEqual(
+            LoomWallpaperGradientPlan.update(bounds: bounds, rgb: colors, phase: 2, duration: 0.4,
+                                             currentColors: colors, currentSize: size, currentPhase: 1, reducesMotion: true),
+            .still(size: size, phase: 2)
+        )
+        XCTAssertEqual(
+            LoomWallpaperGradientPlan.update(bounds: bounds, rgb: colors, phase: 2, duration: .infinity,
+                                             currentColors: colors, currentSize: size, currentPhase: 1),
+            .still(size: size, phase: 2)
+        )
+        XCTAssertEqual(
+            LoomWallpaperGradientPlan.update(bounds: bounds, rgb: colors, phase: 2, duration: 120,
+                                             currentColors: colors, currentSize: size, currentPhase: 1, limit: 5),
+            .animate(size: size, from: 1, to: 2, duration: 5)
+        )
+
+        let tiles = LoomWallpaperLayout.tileFrames(bounds: CGSize(width: 600, height: 300), image: CGSize(width: 100, height: 200), tiled: true, fromBottom: true, origin: CGPoint(x: 10, y: 20))
+        XCTAssertEqual(tiles, [10, 260, 510].map { CGRect(x: $0, y: -180, width: 250, height: 500) })
+
+        let plan = LoomWallpaperPlan(LoomRecord(["type": "wallpaper", "colors": .list(["red", "blue"]), "duration": .double(.infinity)]), isDark: false) { (nil, 0) }
+        XCTAssertEqual(plan?.colorCount, 2)
+        XCTAssertEqual(plan?.duration, 0)
+    }
 }

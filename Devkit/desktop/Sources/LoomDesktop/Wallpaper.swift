@@ -14,7 +14,7 @@ struct Wallpaper {
         inks = (plan.themeColors?.compactMap { Ink($0) } ?? plan.items.map { palette.ink(ColorRef($0), plan.fallback) }).map { $0.opaque(1) }
         pattern = WallpaperPattern(plan)
         phase = plan.phase
-        duration = g["duration"]?.asDouble ?? 0.5
+        duration = plan.duration
         rotation = plan.rotation
         canvas = g["canvas"]
     }
@@ -37,10 +37,7 @@ struct WallpaperPattern {
     var blends: Bool { args.blend }
 
     func tiles(_ picture: CGSize, in frame: CGRect) -> [CGRect] {
-        LoomWallpaperLayout.tileRects(bounds: frame.size, image: args.size ?? picture, tiled: args.tiled).map { tile in
-            let y = args.fromBottom ? frame.height - tile.maxY : tile.minY
-            return CGRect(x: frame.minX + tile.minX, y: frame.minY + y, width: tile.width, height: tile.height)
-        }
+        LoomWallpaperLayout.tileFrames(bounds: frame.size, image: args.size ?? picture, tiled: args.tiled, fromBottom: args.fromBottom, origin: frame.origin)
     }
 }
 
@@ -100,8 +97,8 @@ final class WallpaperMotion {
             progress = 1
         } else if wallpaper.phase != phase {
             from = positions(at: progress)
-            duration = min(wallpaper.duration, 60)
-            steps = !reducesMotion && wallpaper.duration > 0.001 && wallpaper.duration.isFinite ? LoomWallpaperGradient.morphSteps(duration: duration) : []
+            duration = LoomWallpaperGradient.morphDuration(wallpaper.duration)
+            steps = LoomWallpaperGradient.shouldMorph(duration: duration, reducesMotion: reducesMotion) ? LoomWallpaperGradient.morphSteps(duration: duration) : []
             (phase, started, shown) = (wallpaper.phase, time, nil)
             progress = steps.first ?? 1
         }
@@ -135,14 +132,11 @@ final class WallpaperMotion {
     }
 
     private func step(at time: Double) -> CGFloat {
-        guard !steps.isEmpty else { return 1 }
-        let place = max(0, time - started) / duration
-        if place >= 1 {
+        guard let value = LoomWallpaperGradient.morphStep(in: steps, elapsed: time - started, duration: duration) else {
             steps = []
             return 1
         }
-        let index = place * Double(steps.count - 1), low = Int(index), part = CGFloat(index - Double(low))
-        return steps[low] + (steps[min(low + 1, steps.count - 1)] - steps[low]) * part
+        return value
     }
 
     static func picture(_ size: CGSize, _ colors: [[Float]], _ positions: [CGPoint]) -> Picture {

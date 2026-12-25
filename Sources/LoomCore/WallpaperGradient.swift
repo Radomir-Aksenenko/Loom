@@ -136,6 +136,38 @@ public enum LoomWallpaperGradient {
         }
     }
 
+    public static let defaultDuration: Double = 0.5
+    public static let minimumMorphDuration: Double = 0.001
+    public static let maxDuration: Double = 60
+
+    @inlinable
+    public static func parsedDuration(_ value: Value?) -> Double {
+        guard let raw = value?.asDouble else { return defaultDuration }
+        return raw.isFinite ? raw : 0
+    }
+
+    @inlinable
+    public static func morphDuration(_ duration: Double, limit: Double = maxDuration) -> Double {
+        guard duration.isFinite, duration > minimumMorphDuration else { return 0 }
+        let cap = limit.isFinite && limit > 0 ? limit : maxDuration
+        return min(duration, cap)
+    }
+
+    @inlinable
+    public static func shouldMorph(duration: Double, reducesMotion: Bool) -> Bool {
+        !reducesMotion && morphDuration(duration) > 0
+    }
+
+    public static func morphStep(in steps: [CGFloat], elapsed: Double, duration: Double) -> CGFloat? {
+        guard !steps.isEmpty, duration.isFinite, duration > 0 else { return nil }
+        let place = max(0, elapsed) / duration
+        guard place.isFinite, place < 1 else { return nil }
+        let index = place * Double(steps.count - 1)
+        let low = Int(index)
+        let part = CGFloat(index - Double(low))
+        return steps[low] + (steps[min(low + 1, steps.count - 1)] - steps[low]) * part
+    }
+
     public static func morphedPositions(from start: [CGPoint], to end: [CGPoint], step: CGFloat) -> [CGPoint] {
         (0 ..< start.count).map { i in
             CGPoint(x: start[i].x * (1 - step) + end[i].x * step, y: start[i].y * (1 - step) + end[i].y * step)
@@ -190,5 +222,102 @@ public enum LoomWallpaperLayout {
             x += tile.width
         }
         return rects
+    }
+
+    public static func tileFrames(bounds: CGSize, image: CGSize, tiled: Bool, fromBottom: Bool, origin: CGPoint = .zero) -> [CGRect] {
+        let height = bounds.height
+        return tileRects(bounds: bounds, image: image, tiled: tiled).map { tile in
+            let y = fromBottom ? height - tile.maxY : tile.minY
+            return CGRect(x: origin.x + tile.minX, y: origin.y + y, width: tile.width, height: tile.height)
+        }
+    }
+}
+
+public struct LoomWallpaperGradientKey: Hashable {
+    public let width: Int
+    public let height: Int
+    public let colors: [[Float]]
+    public let from: Int
+    public let to: Int
+    public let duration: Double
+    public let flipVertical: Bool
+
+    public init(width: Int, height: Int, colors: [[Float]], from: Int, to: Int, duration: Double, flipVertical: Bool = false) {
+        self.width = width
+        self.height = height
+        self.colors = colors
+        self.from = from
+        self.to = to
+        self.duration = duration
+        self.flipVertical = flipVertical
+    }
+}
+
+public enum LoomWallpaperGradientUpdate: Equatable {
+    case ignore
+    case animate(size: CGSize, from: Int, to: Int, duration: Double)
+    case still(size: CGSize, phase: Int)
+}
+
+public enum LoomWallpaperGradientPlan {
+    public static let morphCacheLimit = 8
+
+    public static func update(bounds: CGSize, rgb: [[Float]], phase: Int, duration: Double,
+                              currentColors: [[Float]], currentSize: CGSize, currentPhase: Int?,
+                              reducesMotion: Bool = false,
+                              limit: Double = LoomWallpaperGradient.maxDuration) -> LoomWallpaperGradientUpdate {
+        let size = LoomWallpaperGradient.imageSize(bounds)
+        guard size.width > 0, size.height > 0 else { return .ignore }
+        let sameColors = rgb == currentColors
+        let sameSize = size == currentSize
+        if sameColors, sameSize, currentPhase == phase { return .ignore }
+        let normalized = LoomWallpaperGradient.morphDuration(duration, limit: limit)
+        if let previous = currentPhase, sameColors, sameSize, !reducesMotion, normalized > 0 {
+            return .animate(size: size, from: previous, to: phase, duration: normalized)
+        }
+        return .still(size: size, phase: phase)
+    }
+
+    public static func morphFrames<Image>(from start: [CGPoint], to end: [CGPoint], duration: Double,
+                                          make: ([CGPoint]) -> Image?) -> [Image] {
+        let steps = LoomWallpaperGradient.morphSteps(duration: duration)
+        var images: [Image] = []
+        images.reserveCapacity(steps.count)
+        var previousStep: CGFloat?
+        for stepT in steps {
+            if stepT == previousStep, let previous = images.last {
+                images.append(previous)
+                continue
+            }
+            let morphed = LoomWallpaperGradient.morphedPositions(from: start, to: end, step: stepT)
+            if let image = make(morphed) {
+                images.append(image)
+                previousStep = stepT
+            }
+        }
+        return images
+    }
+}
+
+public final class LoomWallpaperMorphCache<Image> {
+    private var entries: [LoomWallpaperGradientKey: [Image]] = [:]
+    public let limit: Int
+
+    public init(limit: Int = LoomWallpaperGradientPlan.morphCacheLimit) {
+        self.limit = max(1, limit)
+    }
+
+    public var count: Int { entries.count }
+
+    public func get(_ key: LoomWallpaperGradientKey, make: () -> [Image]) -> [Image] {
+        if let hit = entries[key] { return hit }
+        let made = make()
+        if entries.count >= limit { entries.removeAll() }
+        entries[key] = made
+        return made
+    }
+
+    public func removeAll() {
+        entries.removeAll()
     }
 }

@@ -539,7 +539,7 @@ extension Renderer {
             layer.cornerRadius = l.cornerRadius
             if !layer.masksToBounds { layer.masksToBounds = true }
         }
-        if (plan.themeColors?.count ?? plan.items.count) >= 3 {
+        if plan.colorCount >= 3 {
             layer.linear?.removeFromSuperlayer()
             if layer.backgroundColor != nil { layer.backgroundColor = nil }
             let rgb: [[Float]]
@@ -556,7 +556,7 @@ extension Renderer {
                 rgb = plan.items.map { LoomWallpaperGradient.rgb(theme.color(ColorRef($0), default: plan.fallback)) }
                 wallpaperColors = (plan.items, rgb)
             }
-            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: plan.phase, duration: min(Double(LoomEffects.number(g["duration"]) ?? 0.5), limits.duration))
+            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: plan.phase, duration: LoomWallpaperGradient.morphDuration(plan.duration, limit: limits.duration))
         } else {
             if layer.contents != nil {
                 layer.contents = nil
