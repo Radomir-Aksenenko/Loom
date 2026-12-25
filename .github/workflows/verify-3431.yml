@@ -1,0 +1,40 @@
+name: Verify 3431 macOS and LoomDesktop
+on:
+  push:
+    branches: [ci/verify-3431]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          if [ -d /Applications/Xcode_26.2.app ]; then sudo xcode-select --switch /Applications/Xcode_26.2.app; fi
+          swift --version
+      - name: Build LoomUI and run SliderControlTests on macOS
+        run: |
+          flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          swift build --target LoomCore ""
+          swift build --target LoomUI ""
+          swift test --filter "LoomTests\.(SliderControlTests|ToggleDragTests|ToggleChoiceTests|SliderLayoutTests|LinearProgressTests|FocusedControlKeyTests)" ""
+  desktop-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GPUI Linux deps and Swift 6.2.3
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: "6.2.3"
+      - name: Build loom_gpui and LoomDesktop + run tests
+        run: |
+          cargo build --release --locked --manifest-path Devkit/gpui/Cargo.toml
+          swift build --package-path Devkit/desktop
+          swift test --package-path Devkit/desktop --filter "Slider|Toggle|Scrub|Seek"
