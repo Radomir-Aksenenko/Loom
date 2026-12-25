@@ -8,6 +8,10 @@ thread_local! {
     static RENDERER: RefCell<Option<EffectRenderer>> = const { RefCell::new(None) };
 }
 
+pub(super) fn reset() {
+    RENDERER.with_borrow_mut(|renderer| *renderer = None);
+}
+
 #[ffi_export]
 pub fn loom_gpui_glass_encode(
     commands: &Opaque<ProtocolObject<dyn MTLCommandBuffer>>,
