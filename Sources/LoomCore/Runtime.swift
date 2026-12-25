@@ -6049,7 +6049,7 @@ public final class LoomRuntime {
         }
     }
 
-    private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
+    private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool, skipLoopProps: Bool = false) {
         let nodePlan = propPlan(Int(e.node))
         let plan = nodePlan.dynamic
         let hasSelectors = !nodePlan.selectors.isEmpty
@@ -6063,6 +6063,7 @@ public final class LoomRuntime {
             let d = plan[k]
             let i = k
             k += 1
+            if skipLoopProps && (d.key == .items || d.key == .key || d.key == .rowHeight) { continue }
             let v: Value
             if d.binding {
                 guard changed.contains(Int(d.source)) else { continue }
@@ -6688,7 +6689,7 @@ public final class LoomRuntime {
         let applied = reconciliation?.applied ?? 0
         var reflectedItems: [Value]?
         if let batch, applied < batch.ops.count {
-            updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
+            updateProps(e, changed: changed, localsChanged: localsChanged, skipLoopProps: true)
             let node = nodes[Int(e.node)]
             if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let handled = e.isLazy
@@ -6705,7 +6706,7 @@ public final class LoomRuntime {
             return
         } else if let batch, let items = reconciliation?.items ?? batch.activeItems {
             reflectedItems = itemsInDisplayOrder(e, items)
-            if own { updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged) }
+            if own { updateProps(e, changed: changed, localsChanged: localsChanged, skipLoopProps: true) }
         }
         var itemsChanged = false
         var previousItems: [Value]? = nil
@@ -6718,7 +6719,7 @@ public final class LoomRuntime {
             let before = structuralValue(e, node, .items)
             if (hasFlushListOps || !listProjections.isEmpty),
                let projected = projectedList(e, before: before, changed: changed, localsChanged: localsChanged) {
-                updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
+                updateProps(e, changed: changed, localsChanged: localsChanged, skipLoopProps: true)
                 e.setValue(projected.index, projected.value)
             } else {
                 evaluateProps(e, node: node, changed: changed, localsChanged: localsChanged)
@@ -6888,38 +6889,6 @@ public final class LoomRuntime {
         all[id] = projection
         swap(&all, &listProjections)
         return (prop.offset, .list(result))
-    }
-
-    private func updateForEachExtraProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
-        let plan = propPlan(Int(e.node)).dynamic
-        var censusBefore: PointerCensus? = nil
-        var dirty = Dirty(rawValue: 0)
-        var inherited = false
-        var parentChange = ParentLayoutChange.none
-        var k = 0
-        while k < plan.count {
-            let d = plan[k]
-            let i = k
-            k += 1
-            if d.key == .items || d.key == .key || d.key == .rowHeight { continue }
-            let v: Value
-            if d.binding {
-                guard changed.contains(Int(d.source)) else { continue }
-                v = slots[Int(d.source)]
-                if d.key == .chartRange { e.updateStyle { $0.chartRangeBinding = d.source } }
-                else if d.key == .chartVisible { e.updateStyle { $0.chartVisibleBinding = d.source } }
-                else { e.storedStyle.binding = d.source }
-            } else {
-                let x = d.source
-                guard refreshing || (localsChanged && localAffected(x)) || affected(x, changed) else { continue }
-                v = eval(x, e.locals)
-            }
-            applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
-        }
-        if !dirty.isEmpty {
-            mark(e, dirty, parentChange: parentChange)
-        }
-        if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
     }
 
     private func updateRowWithPatch(_ row: Element, itemSlot: Int, fields: [String]?, changed: SlotSet, whole: SlotSet = .empty) {
