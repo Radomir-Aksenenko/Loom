@@ -1,0 +1,64 @@
+name: Verify HostMenu on Ubuntu 24.04
+
+on:
+  push:
+    branches: [ci/verify-loom-launch2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-host-menu-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: HostMenuTests + unsafe-diff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check unsafe-diff on PR commit
+        run: scripts/unsafe-diff.sh HEAD~2 HEAD~1
+      - name: Install GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+      - name: Import Swift signing keys for Swiftly
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Cache Rust target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Devkit/gpui/target
+          key: gpui-${{ runner.os }}-${{ hashFiles('Devkit/gpui/Cargo.lock') }}
+      - name: Build libloom_gpui
+        working-directory: Devkit/gpui
+        run: cargo build --release --locked
+      - name: Run HostMenuTests and HostMenuRowsTests (fixed)
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: swift test --package-path Devkit/desktop --filter 'HostMenuTests|HostMenuRowsTests'
+      - name: Verify both new tests fail on base HostMenu.swift
+        env:
+          LOOM_HOST_LIBRARY: ${{ github.workspace }}/Devkit/gpui/target/release
+          LD_LIBRARY_PATH: ${{ github.workspace }}/Devkit/gpui/target/release
+        run: |
+          cp Devkit/desktop/Sources/LoomDesktop/HostMenu.swift /tmp/HostMenu.fixed.swift
+          git show HEAD~2:Devkit/desktop/Sources/LoomDesktop/HostMenu.swift > Devkit/desktop/Sources/LoomDesktop/HostMenu.swift
+          if swift test --package-path Devkit/desktop --filter 'testAnUpdateKeepsTheOpenSubmenuWhenAnotherRowIsHovered|testUnselectableRowsDoNotBecomeSelectedOnUpdateOrCoveringOpen'; then
+            echo "ERROR: tests unexpectedly passed on unfixed base!"
+            cp /tmp/HostMenu.fixed.swift Devkit/desktop/Sources/LoomDesktop/HostMenu.swift
+            exit 1
+          else
+            echo "OK: new tests failed on unfixed base as expected"
+          fi
+          cp /tmp/HostMenu.fixed.swift Devkit/desktop/Sources/LoomDesktop/HostMenu.swift
