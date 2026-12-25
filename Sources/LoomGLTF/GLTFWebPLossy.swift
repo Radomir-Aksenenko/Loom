@@ -13,16 +13,34 @@ private struct BoolReader {
         end = chunk.upperBound
     }
 
+    @inline(never)
     private mutating func fill() {
-        if cursor < end {
-            for _ in 0..<min(6, end - cursor) {
-                value = value << 8 | UInt64(bytes[cursor])
-                cursor += 1
-                bits += 8
+        let c = cursor
+        if c &+ 6 <= end {
+            let word = UInt64(bytes[c]) << 40
+                | UInt64(bytes[c &+ 1]) << 32
+                | UInt64(bytes[c &+ 2]) << 24
+                | UInt64(bytes[c &+ 3]) << 16
+                | UInt64(bytes[c &+ 4]) << 8
+                | UInt64(bytes[c &+ 5])
+            value |= word << UInt64(8 &- bits)
+            cursor = c &+ 6
+            bits &+= 48
+        } else if c < end {
+            let left = end &- c
+            var v = value
+            var b = bits
+            var idx = c
+            for _ in 0..<left {
+                v |= UInt64(bytes[idx]) << UInt64(48 &- b)
+                idx &+= 1
+                b &+= 8
             }
+            value = v
+            cursor = idx
+            bits = b
         } else {
-            value <<= 8
-            bits += 8
+            bits &+= 8
             isOverrun = true
         }
     }
@@ -31,16 +49,21 @@ private struct BoolReader {
     mutating func bit(_ probability: UInt8) -> Bool {
         if bits < 0 { fill() }
         let split = (range &* UInt64(probability)) >> 8
-        let isSet = value >> UInt64(bits) > split
+        let big = (split &+ 1) << 56
+        let isSet = value >= big
         if isSet {
-            value &-= (split &+ 1) << UInt64(bits)
+            value &-= big
             range &-= split
         } else {
             range = split &+ 1
         }
-        let shift = range.leadingZeroBitCount - 56
-        range = range << UInt64(shift) &- 1
-        bits -= shift
+        if range < 128 {
+            let shift = range.leadingZeroBitCount &- 56
+            range <<= UInt64(shift)
+            value <<= UInt64(shift)
+            bits &-= shift
+        }
+        range &-= 1
         return isSet
     }
 
@@ -103,55 +126,77 @@ private struct Plane {
         }
     }
 
-    mutating func predictBlock(_ start: Int, mode: Int, edge: inout [Int], topRight: Int, topRightStep: Int) {
-        for index in 0..<4 {
-            edge[4 - index] = Int(pixels[start + index * stride - 1])
-            edge[6 + index] = Int(pixels[start - stride + index])
-            edge[10 + index] = Int(pixels[topRight + index * topRightStep])
-        }
-        edge[0] = edge[1]
-        edge[5] = Int(pixels[start - stride - 1])
-        edge[14] = edge[13]
-        if mode < 2 {
-            let level = (edge[1] + edge[2] + edge[3] + edge[4] + edge[6] + edge[7] + edge[8] + edge[9] + 4) >> 3
-            for row in 0..<4 {
-                for column in 0..<4 {
-                    pixels[start + row * stride + column] = UInt8(clamping: mode == 0 ? level : edge[4 - row] + edge[6 + column] - edge[5])
-                }
-            }
-            return
-        }
-        for row in 0..<4 {
-            for column in 0..<4 {
-                let step = Int(Self.steps[mode * 16 + row * 4 + column]), index = step & 15
-                let value = step == 0 ? edge[1] : (step > 15 ? (edge[index] + edge[index + 1] + 1) >> 1 : (edge[index - 1] + 2 * edge[index] + edge[index + 1] + 2) >> 2)
-                pixels[start + row * stride + column] = UInt8(truncatingIfNeeded: value)
-            }
-        }
-    }
+    @inline(__always)
+    private static func avg2(_ a: Int, _ b: Int) -> UInt8 { UInt8(truncatingIfNeeded: (a &+ b &+ 1) >> 1) }
 
-    private static let steps: [UInt8] = (0..<160).map { UInt8(step($0 / 16, row: $0 / 4 % 4, column: $0 % 4)) }
+    @inline(__always)
+    private static func avg3(_ a: Int, _ b: Int, _ c: Int) -> UInt8 { UInt8(truncatingIfNeeded: (a &+ 2 &* b &+ c &+ 2) >> 2) }
 
-    private static func step(_ mode: Int, row: Int, column: Int) -> Int {
-        func two(_ index: Int) -> Int { 16 + index }
+    mutating func predictBlock(_ start: Int, mode: Int, topRight: Int, topRightStep: Int) {
+        let s = stride
+        let topBase = start &- s
+        let r0 = start, r1 = start &+ s, r2 = r1 &+ s, r3 = r2 &+ s
+        precondition(topBase >= 1 && r3 &+ 3 < pixels.count && topRight >= 0 && topRight &+ topRightStep &* 3 < pixels.count)
+        let l0 = Int(pixels[r0 &- 1]), l1 = Int(pixels[r1 &- 1]), l2 = Int(pixels[r2 &- 1]), l3 = Int(pixels[r3 &- 1])
+        let t0 = Int(pixels[topBase]), t1 = Int(pixels[topBase &+ 1]), t2 = Int(pixels[topBase &+ 2]), t3 = Int(pixels[topBase &+ 3])
+        @inline(__always)
+        func putRow(_ p: Int, _ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8) {
+            pixels[p] = a; pixels[p &+ 1] = b; pixels[p &+ 2] = c; pixels[p &+ 3] = d
+        }
         switch mode {
-        case 0, 1: return 0
-        case 2: return 6 + column
-        case 3: return 4 - row
-        case 4: return 5 + column - row
+        case 0:
+            let v = UInt8((l0 &+ l1 &+ l2 &+ l3 &+ t0 &+ t1 &+ t2 &+ t3 &+ 4) >> 3)
+            putRow(r0, v, v, v, v); putRow(r1, v, v, v, v); putRow(r2, v, v, v, v); putRow(r3, v, v, v, v)
+        case 1:
+            let c = Int(pixels[topBase &- 1])
+            let d0 = t0 &- c, d1 = t1 &- c, d2 = t2 &- c, d3 = t3 &- c
+            putRow(r0, UInt8(clamping: l0 &+ d0), UInt8(clamping: l0 &+ d1), UInt8(clamping: l0 &+ d2), UInt8(clamping: l0 &+ d3))
+            putRow(r1, UInt8(clamping: l1 &+ d0), UInt8(clamping: l1 &+ d1), UInt8(clamping: l1 &+ d2), UInt8(clamping: l1 &+ d3))
+            putRow(r2, UInt8(clamping: l2 &+ d0), UInt8(clamping: l2 &+ d1), UInt8(clamping: l2 &+ d2), UInt8(clamping: l2 &+ d3))
+            putRow(r3, UInt8(clamping: l3 &+ d0), UInt8(clamping: l3 &+ d1), UInt8(clamping: l3 &+ d2), UInt8(clamping: l3 &+ d3))
+        case 2:
+            let c = Int(pixels[topBase &- 1])
+            let tr0 = Int(pixels[topRight])
+            let a = Self.avg3(c, t0, t1), b = Self.avg3(t0, t1, t2), d = Self.avg3(t1, t2, t3), e = Self.avg3(t2, t3, tr0)
+            putRow(r0, a, b, d, e); putRow(r1, a, b, d, e); putRow(r2, a, b, d, e); putRow(r3, a, b, d, e)
+        case 3:
+            let c = Int(pixels[topBase &- 1])
+            let a = Self.avg3(l1, l0, c), b = Self.avg3(l2, l1, l0), d = Self.avg3(l3, l2, l1), e = Self.avg3(l3, l3, l2)
+            putRow(r0, a, a, a, a); putRow(r1, b, b, b, b); putRow(r2, d, d, d, d); putRow(r3, e, e, e, e)
+        case 4:
+            let c = Int(pixels[topBase &- 1])
+            let a = Self.avg3(l3, l2, l1), b = Self.avg3(l2, l1, l0), d = Self.avg3(l1, l0, c), e = Self.avg3(l0, c, t0)
+            let f = Self.avg3(c, t0, t1), g = Self.avg3(t0, t1, t2), h = Self.avg3(t1, t2, t3)
+            putRow(r0, e, f, g, h); putRow(r1, d, e, f, g); putRow(r2, b, d, e, f); putRow(r3, a, b, d, e)
         case 5:
-            let step = column - row / 2
-            return step < 0 ? 6 - row : (row % 2 == 0 ? two(5 + step) : 5 + step)
-        case 6: return 7 + column + row
+            let c = Int(pixels[topBase &- 1])
+            let a = Self.avg2(c, t0), b = Self.avg2(t0, t1), d = Self.avg2(t1, t2), e = Self.avg2(t2, t3)
+            let f = Self.avg3(l0, c, t0), g = Self.avg3(c, t0, t1), h = Self.avg3(t0, t1, t2), i = Self.avg3(t1, t2, t3)
+            let j = Self.avg3(l1, l0, c), k = Self.avg3(l2, l1, l0)
+            putRow(r0, a, b, d, e); putRow(r1, f, g, h, i); putRow(r2, j, a, b, d); putRow(r3, k, f, g, h)
+        case 6:
+            let tr0 = Int(pixels[topRight]), tr1 = Int(pixels[topRight &+ topRightStep]), tr2 = Int(pixels[topRight &+ topRightStep &* 2]), tr3 = Int(pixels[topRight &+ topRightStep &* 3])
+            let a = Self.avg3(t0, t1, t2), b = Self.avg3(t1, t2, t3), d = Self.avg3(t2, t3, tr0), e = Self.avg3(t3, tr0, tr1)
+            let f = Self.avg3(tr0, tr1, tr2), g = Self.avg3(tr1, tr2, tr3), h = Self.avg3(tr2, tr3, tr3)
+            putRow(r0, a, b, d, e); putRow(r1, b, d, e, f); putRow(r2, d, e, f, g); putRow(r3, e, f, g, h)
         case 7:
-            let place = column + row / 2
-            return column == 3 && row > 1 ? 9 + row : (row % 2 == 0 ? two(6 + place) : 7 + place)
+            let tr0 = Int(pixels[topRight]), tr1 = Int(pixels[topRight &+ topRightStep]), tr2 = Int(pixels[topRight &+ topRightStep &* 2]), tr3 = Int(pixels[topRight &+ topRightStep &* 3])
+            putRow(r0, Self.avg2(t0, t1), Self.avg2(t1, t2), Self.avg2(t2, t3), Self.avg2(t3, tr0))
+            putRow(r1, Self.avg3(t0, t1, t2), Self.avg3(t1, t2, t3), Self.avg3(t2, t3, tr0), Self.avg3(t3, tr0, tr1))
+            putRow(r2, Self.avg2(t1, t2), Self.avg2(t2, t3), Self.avg2(t3, tr0), Self.avg3(tr0, tr1, tr2))
+            putRow(r3, Self.avg3(t1, t2, t3), Self.avg3(t2, t3, tr0), Self.avg3(t3, tr0, tr1), Self.avg3(tr1, tr2, tr3))
         case 8:
-            let step = row - column / 2
-            return step < 0 ? 4 + column : (column % 2 == 0 ? two(4 - step) : 5 - step)
+            let c = Int(pixels[topBase &- 1])
+            let a = Self.avg2(l0, c), b = Self.avg2(l1, l0), d = Self.avg2(l2, l1), e = Self.avg2(l3, l2)
+            let f = Self.avg3(l0, c, t0), g = Self.avg3(c, t0, t1), h = Self.avg3(t0, t1, t2)
+            let i = Self.avg3(l1, l0, c), j = Self.avg3(l2, l1, l0), k = Self.avg3(l3, l2, l1)
+            putRow(r0, a, f, g, h); putRow(r1, b, i, a, f); putRow(r2, d, j, b, i); putRow(r3, e, k, d, j)
         default:
-            let place = column + row * 2
-            return place > 5 ? 0 : (place % 2 == 0 ? two(3 - place / 2) : 3 - place / 2)
+            let e = UInt8(truncatingIfNeeded: l3)
+            putRow(r0, Self.avg2(l1, l0), Self.avg3(l2, l1, l0), Self.avg2(l2, l1), Self.avg3(l3, l2, l1))
+            putRow(r1, Self.avg2(l2, l1), Self.avg3(l3, l2, l1), Self.avg2(l3, l2), Self.avg3(l3, l3, l2))
+            putRow(r2, Self.avg2(l3, l2), Self.avg3(l3, l3, l2), e, e)
+            putRow(r3, e, e, e, e)
         }
     }
 
@@ -165,14 +210,21 @@ private struct Plane {
     }
 
     mutating func add(_ values: [Int16], _ offset: Int, at start: Int) {
-        let first = Self.rotate(Int(values[offset]), Int(values[offset + 4]), Int(values[offset + 8]), Int(values[offset + 12]))
-        let second = Self.rotate(Int(values[offset + 1]), Int(values[offset + 5]), Int(values[offset + 9]), Int(values[offset + 13]))
-        let third = Self.rotate(Int(values[offset + 2]), Int(values[offset + 6]), Int(values[offset + 10]), Int(values[offset + 14]))
-        let fourth = Self.rotate(Int(values[offset + 3]), Int(values[offset + 7]), Int(values[offset + 11]), Int(values[offset + 15]))
+        precondition(offset >= 0 && offset &+ 15 < values.count)
+        let s = stride
+        precondition(start >= 0 && start &+ s &* 3 &+ 3 < pixels.count)
+        let first = Self.rotate(Int(values[offset]), Int(values[offset &+ 4]), Int(values[offset &+ 8]), Int(values[offset &+ 12]))
+        let second = Self.rotate(Int(values[offset &+ 1]), Int(values[offset &+ 5]), Int(values[offset &+ 9]), Int(values[offset &+ 13]))
+        let third = Self.rotate(Int(values[offset &+ 2]), Int(values[offset &+ 6]), Int(values[offset &+ 10]), Int(values[offset &+ 14]))
+        let fourth = Self.rotate(Int(values[offset &+ 3]), Int(values[offset &+ 7]), Int(values[offset &+ 11]), Int(values[offset &+ 15]))
+        var target = start
         for row in 0..<4 {
             let line = Self.rotate(first[row] &+ 4, second[row], third[row], fourth[row])
-            let target = start + row * stride
-            for column in 0..<4 { pixels[target + column] = UInt8(clamping: Int(pixels[target + column]) &+ line[column] >> 3) }
+            pixels[target] = UInt8(clamping: Int(pixels[target]) &+ line[0] >> 3)
+            pixels[target &+ 1] = UInt8(clamping: Int(pixels[target &+ 1]) &+ line[1] >> 3)
+            pixels[target &+ 2] = UInt8(clamping: Int(pixels[target &+ 2]) &+ line[2] >> 3)
+            pixels[target &+ 3] = UInt8(clamping: Int(pixels[target &+ 3]) &+ line[3] >> 3)
+            target &+= s
         }
     }
 
@@ -292,10 +344,15 @@ struct GLTFWebPLossy {
         var sharp = 0
     }
 
-    private static let bands = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0]
-    private static let zigzag = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
-    private static let largeBits: [[UInt8]] = [[173, 148, 140], [176, 155, 140, 135], [180, 157, 141, 134, 130],
-                                               [254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129]]
+    private static let bandsBits: UInt64 = 0x7666_6666_6546_3210
+    private static let zigzagBits: UInt64 = 0xFEB7_ADC9_6325_8410
+
+    @inline(__always)
+    private static func band(_ index: Int) -> Int { index == 16 ? 0 : Int((bandsBits >> UInt64(index &* 4)) & 15) }
+
+    @inline(__always)
+    private static func zigzag(_ index: Int) -> Int { Int((zigzagBits >> UInt64(index &* 4)) & 15) }
+
 
     let width: Int
     let height: Int
@@ -313,7 +370,6 @@ struct GLTFWebPLossy {
     private var blue = Plane(width: 0, height: 1)
     private var red = Plane(width: 0, height: 1)
     private var values = [Int16](repeating: 0, count: 400)
-    private var edge = [Int](repeating: 0, count: 15)
 
     init?(_ bytes: [UInt8], _ chunk: Range<Int>, maxSourcePixels: Int) {
         let start = chunk.lowerBound
@@ -400,52 +456,67 @@ struct GLTFWebPLossy {
         luma = Plane(width: columns * 16, height: rows * 16)
         blue = Plane(width: columns * 8, height: rows * 8)
         red = blue
-        var topModes = [Int](repeating: 0, count: columns * 4)
-        var topFilled = [Bool](repeating: false, count: columns * 9)
+        var topModes = [UInt8](repeating: 0, count: columns * 4)
+        var topFilled = [UInt16](repeating: 0, count: columns)
         var filters: [(strength: Strength, isInner: Bool)] = []
+        filters.reserveCapacity(rows * columns)
+        let mask = tokens.count - 1
         for row in 0..<rows {
-            var leftModes = [0, 0, 0, 0]
-            var leftFilled = [Bool](repeating: false, count: 9)
-            var reader = tokens[row & (tokens.count - 1)]
+            var leftModes = SIMD4<UInt8>.zero
+            var leftFilled: UInt16 = 0
+            var reader = tokens[row & mask]
             for column in 0..<columns {
                 var segment = 0
-                if let odds = segmentOdds { segment = header.bit(odds[0]) ? 2 + header.one(odds[2]) : header.one(odds[1]) }
+                if let odds = segmentOdds { segment = header.bit(odds[0]) ? 2 &+ header.one(odds[2]) : header.one(odds[1]) }
                 let isSkipped = skipOdds.map { header.bit($0) } ?? false
                 let isDetailed = !header.bit(145)
-                var modes = [Int](repeating: 0, count: 16)
+                var modes: UInt64 = 0
+                let modeBase = column &* 4
                 if isDetailed {
                     for index in 0..<16 {
-                        let mode = blockMode(topModes[column * 4 + index % 4] * 90 + leftModes[index / 4] * 9)
-                        modes[index] = mode
-                        topModes[column * 4 + index % 4] = mode
-                        leftModes[index / 4] = mode
+                        let col = index & 3, r = index >> 2
+                        let mode = blockMode(Int(topModes[modeBase &+ col]) &* 90 &+ Int(leftModes[r]) &* 9)
+                        modes |= UInt64(mode) << UInt64(index &* 4)
+                        topModes[modeBase &+ col] = UInt8(mode)
+                        leftModes[r] = UInt8(mode)
                     }
                 } else {
-                    modes[0] = header.bit(156) ? (header.bit(128) ? 1 : 3) : (header.bit(163) ? 2 : 0)
-                    for index in 0..<4 {
-                        topModes[column * 4 + index] = modes[0]
-                        leftModes[index] = modes[0]
-                    }
+                    let mode = header.bit(156) ? (header.bit(128) ? 1 : 3) : (header.bit(163) ? 2 : 0)
+                    modes = UInt64(mode)
+                    let m = UInt8(mode)
+                    topModes[modeBase] = m
+                    topModes[modeBase &+ 1] = m
+                    topModes[modeBase &+ 2] = m
+                    topModes[modeBase &+ 3] = m
+                    leftModes = SIMD4(repeating: m)
                 }
                 let chromaMode = !header.bit(142) ? 0 : (!header.bit(114) ? 2 : (header.bit(183) ? 1 : 3))
                 guard !header.isOverrun else { return false }
                 var filled: UInt32 = 0
                 if isSkipped {
-                    for index in 0..<(isDetailed ? 8 : 9) {
-                        topFilled[column * 9 + index] = false
-                        leftFilled[index] = false
+                    if isDetailed {
+                        topFilled[column] &= 0x100
+                        leftFilled &= 0x100
+                    } else {
+                        topFilled[column] = 0
+                        leftFilled = 0
                     }
                 } else {
-                    filled = readValues(&reader, steps[segment], isDetailed: isDetailed, &topFilled, column * 9, &leftFilled)
+                    filled = readValues(&reader, steps[segment], isDetailed: isDetailed, &topFilled[column], &leftFilled)
                     guard !reader.isOverrun else { return false }
                 }
                 draw(row, column, isDetailed: isDetailed, modes: modes, chromaMode: chromaMode, filled: filled)
-                filters.append((strengths[segment * 2 + (isDetailed ? 1 : 0)], isDetailed || filled != 0))
+                filters.append((strengths[segment &* 2 &+ (isDetailed ? 1 : 0)], isDetailed || filled != 0))
             }
-            tokens[row & (tokens.count - 1)] = reader
+            tokens[row & mask] = reader
         }
-        for index in filters.indices where filters[index].strength.limit > 0 {
-            soften(index / columns, index % columns, filters[index].strength, isInner: filters[index].isInner)
+        var filterIndex = 0
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let entry = filters[filterIndex]
+                if entry.strength.limit > 0 { soften(row, column, entry.strength, isInner: entry.isInner) }
+                filterIndex &+= 1
+            }
         }
         return true
     }
@@ -464,115 +535,169 @@ struct GLTFWebPLossy {
         return header.bit(odds(8)) ? 9 : 8
     }
 
-    private mutating func readValues(_ reader: inout BoolReader, _ steps: Steps, isDetailed: Bool, _ top: inout [Bool], _ start: Int, _ left: inout [Bool]) -> UInt32 {
+    private mutating func readValues(_ reader: inout BoolReader, _ steps: Steps, isDetailed: Bool, _ top: inout UInt16, _ left: inout UInt16) -> UInt32 {
         for index in values.indices { values[index] = 0 }
+        let table = odds
+        precondition(table.count == 1056)
         var filled: UInt32 = 0
         var kind = 3
         var first = 0
+        var localValues = [Int16]()
+        swap(&localValues, &values)
+        defer { swap(&localValues, &values) }
         if !isDetailed {
-            let count = readBlock(&reader, kind: 1, context: (top[start + 8] ? 1 : 0) + (left[8] ? 1 : 0), first: 0, steps.average, at: 384)
-            top[start + 8] = count > 0
-            left[8] = count > 0
-            if count > 0 { spreadAverages() }
+            let ctx = Int((top >> 8) & 1) &+ Int((left >> 8) & 1)
+            let count = Self.readBlock(&reader, table, &localValues, kind: 1, context: ctx, first: 0, steps.average, at: 384)
+            let bit: UInt16 = count > 0 ? 0x100 : 0
+            top = (top & ~0x100) | bit
+            left = (left & ~0x100) | bit
+            if count > 0 { Self.spreadAverages(&localValues) }
             kind = 0
             first = 1
         }
         for block in 0..<24 {
             let isLuma = block < 16
-            let above = isLuma ? block % 4 : 4 + (block - 16) / 4 * 2 + block % 2
-            let beside = isLuma ? block / 4 : 4 + (block - 16) / 4 * 2 + block / 2 % 2
-            let context = (top[start + above] ? 1 : 0) + (left[beside] ? 1 : 0)
-            let count = readBlock(&reader, kind: isLuma ? kind : 2, context: context, first: isLuma ? first : 0, isLuma ? steps.luma : steps.chroma, at: block * 16)
+            let above: UInt16
+            let beside: UInt16
+            if isLuma {
+                above = UInt16(block & 3)
+                beside = UInt16(block >> 2)
+            } else {
+                let c = block &- 16
+                let base = 4 &+ (c >> 2) &* 2
+                above = UInt16(base &+ (c & 1))
+                beside = UInt16(base &+ ((c >> 1) & 1))
+            }
+            let ctx = Int((top >> above) & 1) &+ Int((left >> beside) & 1)
+            let blockStart = block &* 16
+            let count = Self.readBlock(&reader, table, &localValues, kind: isLuma ? kind : 2, context: ctx, first: isLuma ? first : 0, isLuma ? steps.luma : steps.chroma, at: blockStart)
             let isFilled = count > (isLuma ? first : 0)
-            top[start + above] = isFilled
-            left[beside] = isFilled
-            if count > 1 || values[block * 16] != 0 { filled |= 1 << UInt32(block) }
+            let topMask: UInt16 = 1 << above
+            let leftMask: UInt16 = 1 << beside
+            if isFilled {
+                top |= topMask
+                left |= leftMask
+            } else {
+                top &= ~topMask
+                left &= ~leftMask
+            }
+            if count > 1 || localValues[blockStart] != 0 { filled |= 1 << UInt32(block) }
         }
         return filled
     }
 
-    private mutating func readBlock(_ reader: inout BoolReader, kind: Int, context: Int, first: Int, _ steps: (dc: Int, ac: Int), at start: Int) -> Int {
+    @inline(__always)
+    private static func readBlock(_ reader: inout BoolReader, _ odds: [UInt8], _ values: inout [Int16], kind: Int, context: Int, first: Int, _ steps: (dc: Int, ac: Int), at start: Int) -> Int {
         var index = first
-        var place = ((kind * 8 + Self.bands[index]) * 3 + context) * 11
+        let kindBase = kind &* 264
+        var place = kindBase &+ (band(index) &* 3 &+ context) &* 11
         while index < 16 {
             if !reader.bit(odds[place]) { return index }
-            while !reader.bit(odds[place + 1]) {
-                index += 1
+            while !reader.bit(odds[place &+ 1]) {
+                index &+= 1
                 if index == 16 { return 16 }
-                place = (kind * 8 + Self.bands[index]) * 33
+                place = kindBase &+ band(index) &* 33
             }
-            let next = (kind * 8 + Self.bands[index + 1]) * 33
+            let next = kindBase &+ band(index &+ 1) &* 33
             var value = 1
-            if reader.bit(odds[place + 2]) {
-                value = largeValue(&reader, place)
-                place = next + 22
+            if reader.bit(odds[place &+ 2]) {
+                value = largeValue(&reader, odds, place)
+                place = next &+ 22
             } else {
-                place = next + 11
+                place = next &+ 11
             }
             if reader.bit(128) { value = -value }
-            values[start + Self.zigzag[index]] = Int16(truncatingIfNeeded: value * (index > 0 ? steps.ac : steps.dc))
-            index += 1
+            values[start &+ zigzag(index)] = Int16(truncatingIfNeeded: value &* (index > 0 ? steps.ac : steps.dc))
+            index &+= 1
         }
         return 16
     }
 
-    private func largeValue(_ reader: inout BoolReader, _ place: Int) -> Int {
-        if !reader.bit(odds[place + 3]) {
-            if !reader.bit(odds[place + 4]) { return 2 }
-            return 3 + reader.one(odds[place + 5])
+    @inline(__always)
+    private static func largeValue(_ reader: inout BoolReader, _ odds: [UInt8], _ place: Int) -> Int {
+        if !reader.bit(odds[place &+ 3]) {
+            if !reader.bit(odds[place &+ 4]) { return 2 }
+            return 3 &+ reader.one(odds[place &+ 5])
         }
-        if !reader.bit(odds[place + 6]) {
-            if !reader.bit(odds[place + 7]) { return 5 + reader.one(159) }
+        if !reader.bit(odds[place &+ 6]) {
+            if !reader.bit(odds[place &+ 7]) { return 5 &+ reader.one(159) }
             let high = reader.one(165)
-            return 7 + 2 * high + reader.one(145)
+            return 7 &+ 2 &* high &+ reader.one(145)
         }
-        let high = reader.one(odds[place + 8])
-        let kind = high * 2 + reader.one(odds[place + 9 + high])
-        var value = 0
-        for probability in Self.largeBits[kind] { value = value << 1 | reader.one(probability) }
-        return value + 3 + 8 << kind
+        let high = reader.one(odds[place &+ 8])
+        let kind = high &* 2 &+ reader.one(odds[place &+ 9 &+ high])
+        let value: Int
+        switch kind {
+        case 0:
+            value = reader.one(173) << 2 | reader.one(148) << 1 | reader.one(140)
+        case 1:
+            value = reader.one(176) << 3 | reader.one(155) << 2 | reader.one(140) << 1 | reader.one(135)
+        case 2:
+            value = reader.one(180) << 4 | reader.one(157) << 3 | reader.one(141) << 2 | reader.one(134) << 1 | reader.one(130)
+        default:
+            var v = reader.one(254)
+            v = v << 1 | reader.one(254)
+            v = v << 1 | reader.one(243)
+            v = v << 1 | reader.one(230)
+            v = v << 1 | reader.one(196)
+            v = v << 1 | reader.one(177)
+            v = v << 1 | reader.one(153)
+            v = v << 1 | reader.one(140)
+            v = v << 1 | reader.one(133)
+            v = v << 1 | reader.one(130)
+            value = v << 1 | reader.one(129)
+        }
+        return value &+ 3 &+ 8 << kind
     }
 
-    private mutating func spreadAverages() {
-        var middle = [Int](repeating: 0, count: 16)
-        for index in 0..<4 {
-            let first = Int(values[384 + index]), second = Int(values[388 + index])
-            let third = Int(values[392 + index]), fourth = Int(values[396 + index])
-            middle[index] = first + fourth + second + third
-            middle[8 + index] = first + fourth - second - third
-            middle[4 + index] = first - fourth + second - third
-            middle[12 + index] = first - fourth - second + third
+    private static func spreadAverages(_ values: inout [Int16]) {
+        let r0 = SIMD4<Int>(Int(values[384]), Int(values[385]), Int(values[386]), Int(values[387]))
+        let r1 = SIMD4<Int>(Int(values[388]), Int(values[389]), Int(values[390]), Int(values[391]))
+        let r2 = SIMD4<Int>(Int(values[392]), Int(values[393]), Int(values[394]), Int(values[395]))
+        let r3 = SIMD4<Int>(Int(values[396]), Int(values[397]), Int(values[398]), Int(values[399]))
+        let m0 = r0 &+ r3 &+ r1 &+ r2
+        let m1 = r0 &- r3 &+ r1 &- r2
+        let m2 = r0 &+ r3 &- r1 &- r2
+        let m3 = r0 &- r3 &- r1 &+ r2
+        @inline(__always)
+        func store(_ m: SIMD4<Int>, _ offset: Int) {
+            let base = m[0] &+ 3
+            let outer = m[3]
+            let sum = m[1] &+ m[2]
+            let diff = m[1] &- m[2]
+            values[offset] = Int16(truncatingIfNeeded: (base &+ outer &+ sum) >> 3)
+            values[offset &+ 16] = Int16(truncatingIfNeeded: (base &- outer &+ diff) >> 3)
+            values[offset &+ 32] = Int16(truncatingIfNeeded: (base &+ outer &- sum) >> 3)
+            values[offset &+ 48] = Int16(truncatingIfNeeded: (base &- outer &- diff) >> 3)
         }
-        for row in 0..<4 {
-            let base = middle[row * 4] + 3
-            let outer = middle[row * 4 + 3]
-            let sum = middle[row * 4 + 1] + middle[row * 4 + 2]
-            let difference = middle[row * 4 + 1] - middle[row * 4 + 2]
-            for (column, value) in [base + outer + sum, base - outer + difference, base + outer - sum, base - outer - difference].enumerated() {
-                values[(row * 4 + column) * 16] = Int16(truncatingIfNeeded: value >> 3)
-            }
-        }
+        store(m0, 0)
+        store(m1, 64)
+        store(m2, 128)
+        store(m3, 192)
     }
 
-    private mutating func draw(_ row: Int, _ column: Int, isDetailed: Bool, modes: [Int], chromaMode: Int, filled: UInt32) {
-        let start = luma.origin + (row * luma.stride + column) * 16
-        if !isDetailed { luma.predict(start, size: 16, mode: modes[0], hasTop: row > 0, hasLeft: column > 0) }
+    private mutating func draw(_ row: Int, _ column: Int, isDetailed: Bool, modes: UInt64, chromaMode: Int, filled: UInt32) {
+        let start = luma.origin &+ (row &* luma.stride &+ column) &* 16
+        if !isDetailed { luma.predict(start, size: 16, mode: Int(modes & 0xF), hasTop: row > 0, hasLeft: column > 0) }
+        let lumaStride = luma.stride
         for block in 0..<16 {
-            let place = start + block / 4 * 4 * luma.stride + block % 4 * 4
+            let place = start &+ (block >> 2) &* 4 &* lumaStride &+ (block & 3) &* 4
             if isDetailed {
-                let isLast = block % 4 == 3 && row > 0 && column == columns - 1
-                let topRight = block % 4 == 3 ? start - luma.stride + (isLast ? 15 : 16) : place - luma.stride + 4
-                luma.predictBlock(place, mode: modes[block], edge: &edge, topRight: topRight, topRightStep: isLast ? 0 : 1)
+                let isLast = (block & 3) == 3 && row > 0 && column == columns &- 1
+                let topRight = (block & 3) == 3 ? start &- lumaStride &+ (isLast ? 15 : 16) : place &- lumaStride &+ 4
+                let mode = Int((modes >> UInt64(block &* 4)) & 0xF)
+                luma.predictBlock(place, mode: mode, topRight: topRight, topRightStep: isLast ? 0 : 1)
             }
-            if filled >> UInt32(block) & 1 == 1 { luma.add(values, block * 16, at: place) }
+            if filled >> UInt32(block) & 1 == 1 { luma.add(values, block &* 16, at: place) }
         }
-        let chroma = blue.origin + (row * blue.stride + column) * 8
+        let chromaStride = blue.stride
+        let chroma = blue.origin &+ (row &* chromaStride &+ column) &* 8
         blue.predict(chroma, size: 8, mode: chromaMode, hasTop: row > 0, hasLeft: column > 0)
         red.predict(chroma, size: 8, mode: chromaMode, hasTop: row > 0, hasLeft: column > 0)
         for block in 0..<4 {
-            let place = chroma + block / 2 * 4 * blue.stride + block % 2 * 4
-            if filled >> UInt32(16 + block) & 1 == 1 { blue.add(values, (16 + block) * 16, at: place) }
-            if filled >> UInt32(20 + block) & 1 == 1 { red.add(values, (20 + block) * 16, at: place) }
+            let place = chroma &+ (block >> 1) &* 4 &* chromaStride &+ (block & 1) &* 4
+            if filled >> UInt32(16 &+ block) & 1 == 1 { blue.add(values, (16 &+ block) &* 16, at: place) }
+            if filled >> UInt32(20 &+ block) & 1 == 1 { red.add(values, (20 &+ block) &* 16, at: place) }
         }
     }
 
