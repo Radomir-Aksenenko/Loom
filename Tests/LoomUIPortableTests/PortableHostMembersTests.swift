@@ -304,6 +304,20 @@ final class PortableHostMembersTests: XCTestCase {
         let wide = text.frame.height
         text.resize(40)
         XCTAssertGreaterThan(text.frame.height, wide)
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "")
+        text.onLink = nil
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string("none"))
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "none")
+        var filterCalls = 0
+        text.setContentFilter(LoomHostTextContentFilter(id: "first") { _, _, _, _ in filterCalls += 1 })
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("first"))
+        let before = loom.theme.identity
+        text.setContentFilter(LoomHostTextContentFilter(id: "first") { _, _, _, _ in filterCalls += 2 })
+        XCTAssertEqual(loom.theme.identity, before)
+        text.update(label, width: 180, lineLimit: 2, alignment: .trailing)
+        XCTAssertEqual(text.frame.height, wide)
+        text.resize(40)
+        XCTAssertGreaterThan(text.frame.height, wide)
     }
 
     func testAnArtworkKnowsWhetherThePointerIsOverIt() throws {
