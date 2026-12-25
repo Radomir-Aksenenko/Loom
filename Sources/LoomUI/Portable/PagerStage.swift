@@ -62,6 +62,65 @@ extension PagerStage {
         applyScroll(e)
         firePage(e, position: CGFloat(e.selectedPage), animated: false, flush: true)
     }
+
+    func drivePager(_ event: LoomInputEvent, gesture: inout LoomPaging, target: inout Element?, inverted: Bool,
+                    hit: ((Element) -> Bool) -> Element?, canTurn: (Element, CGFloat) -> Bool, onBegin: (Element) -> Void = { _ in },
+                    settle: (Element, Int) -> Void) -> Bool {
+        if event.eventPhase.contains(.began) || event.eventPhase.contains(.mayBegin) { target = hit { $0.isPager && $0.pageCount > 1 } }
+        let pager = target, sign: CGFloat = pager?.rightToLeft == true ? -1 : 1
+        let (consumed, step) = gesture.handle(event, inverted: inverted) { delta in pager.map { canTurn($0, delta * sign) } ?? false }
+        guard let pager else { return consumed }
+        switch step {
+        case .none: break
+        case let .begin(delta):
+            gesture.selectedAtStart = pager.selectedPage
+            onBegin(pager)
+            trackPager(pager, delta * sign)
+        case let .track(delta): trackPager(pager, delta * sign)
+        case .cancel:
+            gesture.selectedAtStart = nil
+            settle(pager, pager.selectedPage)
+        case let .release(velocity):
+            settle(pager, gesture.releaseTarget(selected: pager.selectedPage, count: pager.pageCount, disabled: pager.style.disabled,
+                                                offset: pager.pagerOffset, width: pager.pageWidth, velocity: velocity * sign))
+        }
+        return consumed
+    }
+
+    func canTurnPager(_ pager: Element, towards delta: CGFloat, runtime: LoomRuntime, hit: ((Element) -> Bool) -> Element?, edgeBlocked: (Element) -> Bool) -> Bool {
+        let neighbor = pager.selectedPage + (delta > 0 ? -1 : 1)
+        guard !pager.style.disabled, neighbor >= 0, neighbor < pager.pageCount else { return false }
+        guard !runtime.hasBlocksPaging || !LoomWheelGuard.holdsPages(under: hit { _ in true }) else { return false }
+        let blocker = withoutActuallyEscaping(edgeBlocked) { edgeBlocked in
+            hit { element in
+                element.kind == .hscroll && !element.style.pager && element.contentSize.width > element.frame.width || element.style.onSwipe != nil || edgeBlocked(element)
+            }
+        }
+        return !LoomWheelGuard.guards(blocker) { $0 === pager }
+    }
+
+    func endPaging(gesture: inout LoomPaging, target: inout Element?, cancelReveal: (Element) -> Void = { _ in }) {
+        gesture.reset()
+        guard let pager = target else { return }
+        target = nil
+        guard pager.isTurningPages else { return }
+        cancelReveal(pager)
+        restPager(pager)
+    }
+
+    func commitPagerSelection(_ pager: Element, to target: Int, in runtime: LoomRuntime, directInput: Bool = false) {
+        if pager.style.binding != nil {
+            runtime.writeBinding(pager, .int(target))
+        } else if let action = pager.style.onChange {
+            runtime.perform(action: action, on: pager, arguments: [.int(target)], directInput: directInput)
+        }
+    }
+
+    func performPageAction(_ pager: Element, position: CGFloat, animated: Bool, flush: Bool, in runtime: LoomRuntime, update: () -> Void) {
+        guard let action = pager.style.onPage else { return }
+        runtime.perform(action: action, on: pager, arguments: [.double(Double(position)), .bool(animated)])
+        if flush, runtime.hasPendingChanges { update() }
+    }
 }
 
 extension Element {
