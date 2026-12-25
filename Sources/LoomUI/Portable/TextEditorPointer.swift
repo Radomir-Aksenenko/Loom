@@ -15,7 +15,7 @@ extension LoomTextEditor {
         case .primaryDragged:
             if let pending = pendingDrag {
                 let start = location(of: pending.event)
-                if hypot(point.x - start.x, point.y - start.y) >= LoomTextDrop.threshold {
+                if LoomTextDrop.hasLifted(from: start, to: point) {
                     pendingDrag = nil
                     beginTextDrag(range: pending.range, event: pending.event)
                 }

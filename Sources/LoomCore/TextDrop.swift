@@ -19,6 +19,27 @@ public struct LoomTextDropOffer {
 
 public enum LoomTextDrop {
     public static let threshold: CGFloat = 3
+    public static let previewLabelLength = 60
+    public static let autoscrollEdge: CGFloat = 12
+
+    @inlinable
+    public static func hasLifted(from start: CGPoint, to point: CGPoint) -> Bool {
+        hypot(point.x - start.x, point.y - start.y) >= threshold
+    }
+
+    public static func previewLabel(_ text: String, maxLength: Int = previewLabelLength) -> String {
+        let line = LoomSingleLine.flattened(text)
+        return line.count > maxLength ? line.prefix(maxLength) + "\u{2026}" : line
+    }
+
+    @inlinable
+    public static func autoscrollDelta(at point: CGPoint, in area: CGRect, edge: CGFloat = autoscrollEdge) -> CGPoint {
+        func distance(_ at: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            let zone = min(edge, (high - low) / 4)
+            return at < low + zone ? at - low - zone : max(0, at - high + zone)
+        }
+        return CGPoint(x: distance(point.x, area.minX, area.maxX), y: distance(point.y, area.minY, area.maxY))
+    }
 
     public static func isInside(_ index: Int, dragged: NSRange?) -> Bool {
         guard let dragged else { return false }

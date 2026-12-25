@@ -20,7 +20,7 @@ extension Typesetter.Placed {
         for span in content.spans where !span.text.isEmpty {
             let bytes = start..<start + span.text.utf8.count, mark = marks[start]
             start = bytes.upperBound
-            if mark?.image != nil || (mark?.spoiler == true ? !revealed : span.ink.a <= 0) { hidden.append(bytes) }
+            if LoomFindTextRules.isSpanHidden(isImage: mark?.image != nil, isSpoiler: mark?.spoiler == true, revealed: revealed, alpha: span.ink.a) { hidden.append(bytes) }
         }
         var glyphs: [(range: NSRange, rect: CGRect, line: Int)] = [], line = 0, byte = 0, unit = 0, next = 0
         for character in string {
@@ -31,8 +31,8 @@ extension Typesetter.Placed {
             guard line < block.lines, block.lineMetrics.indices.contains(line), bytes.lowerBound >= block.start(line), next == hidden.count || !hidden[next].overlaps(bytes),
                   block.layout.cuts[line]?.overlaps(bytes) != true, let extent = extent(of: character, bytes, line: line) else { continue }
             let metrics = block.lineMetrics[line], left = Double(origin.x) + block.lead(line, width: width, align: align)
-            glyphs.append((range, CGRect(x: left + extent.lowerBound, y: Double(origin.y) + block.baselines[line] - Double(metrics.ascent),
-                                         width: extent.upperBound - extent.lowerBound, height: Double(metrics.ascent + metrics.descent)), line))
+            if let rect = LoomFindTextRules.glyphRect(left: CGFloat(left + extent.lowerBound), right: CGFloat(left + extent.upperBound),
+                                                      baseline: CGFloat(Double(origin.y) + block.baselines[line]), ascent: CGFloat(metrics.ascent), descent: CGFloat(metrics.descent)) { glyphs.append((range, rect, line)) }
         }
         return glyphs
     }

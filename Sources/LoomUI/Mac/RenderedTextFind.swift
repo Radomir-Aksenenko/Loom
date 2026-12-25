@@ -64,7 +64,7 @@ extension LoomView {
             }
         }
         func visit(_ element: Element, flat: FlatLayer? = nil, offset: CGPoint = .zero) {
-            guard budget >= 0, !element.style.hidden, element.style.opacity > 0 else { return }
+            guard budget >= 0, LoomFindTextRules.isElementVisible(hidden: element.style.hidden, opacity: element.style.opacity) else { return }
             if element.isLazy, element.children.count < element.rowCount { omissions.insert(.unrealizedContent) }
             let ownFlat = element.renderObject as? FlatLayer
             let flat = ownFlat ?? flat

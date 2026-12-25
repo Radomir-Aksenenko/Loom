@@ -2,13 +2,13 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public func renderedTextSnapshot(maximumGlyphs: Int = 262_144) -> LoomRenderedTextSnapshot {
+    public func renderedTextSnapshot(maximumGlyphs: Int = LoomFindTextRules.defaultMaximumGlyphs) -> LoomRenderedTextSnapshot {
         precondition(Thread.isMainThread)
         let state = renderedTextState ?? LoomRenderedTextState()
         renderedTextState = state
         state.invalidate()
         state.clearHighlights()
-        var budget = min(max(0, maximumGlyphs), 1_048_576)
+        var budget = LoomFindTextRules.clampedBudget(maximumGlyphs)
         guard !hasPendingUpdate else {
             return LoomRenderedTextSnapshot(generation: state.generation, segments: [], omissions: [.pendingUpdate])
         }
