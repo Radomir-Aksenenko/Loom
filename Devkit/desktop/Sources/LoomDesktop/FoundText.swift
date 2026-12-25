@@ -20,7 +20,7 @@ extension Typesetter.Placed {
         for span in content.spans where !span.text.isEmpty {
             let bytes = start..<start + span.text.utf8.count, mark = marks[start]
             start = bytes.upperBound
-            if mark?.image != nil || (mark?.spoiler == true ? !revealed : span.ink.a <= 0) { hidden.append(bytes) }
+            if mark?.image != nil || (mark?.spoiler == true && !revealed) || span.ink.a <= 0 { hidden.append(bytes) }
         }
         var glyphs: [(range: NSRange, rect: CGRect, line: Int)] = [], line = 0, byte = 0, unit = 0, next = 0
         for character in string {

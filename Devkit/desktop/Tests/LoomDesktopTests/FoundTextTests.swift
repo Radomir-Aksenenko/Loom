@@ -76,6 +76,7 @@ final class FoundTextTests: XCTestCase {
         XCTAssertTrue(try read("Text(\"\").frame(width: 40, height: 40)").glyphs.isEmpty)
         XCTAssertTrue(try read("Text(\"needle\").foreground(\"#00000000\").frame(width: 100, height: 40)").glyphs.isEmpty)
         XCTAssertEqual(try read("Text(\"needle\").foreground(\"#000000ff\").frame(width: 100, height: 40)").text, "needle")
+        XCTAssertTrue(try read("Text(spans: [[\"text\": \"hidden\", \"spoiler\": true, \"color\": \"#ff000000\"]]).frame(width: 100, height: 40)", revealed: true).glyphs.isEmpty)
     }
 
     func testEveryLetterOfALigatureHasAPlace() throws {
