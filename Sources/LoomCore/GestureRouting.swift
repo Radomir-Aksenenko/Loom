@@ -19,8 +19,10 @@ public enum LoomPinchRule {
 package extension LoomGestureHost {
     func activePointerTarget(_ handles: (Element) -> Bool) -> Element? {
         var drag = gestures.drag
-        for candidate in [drag?.target.current(in: runtime), currentPressElement()] {
-            if let e = candidate, !e.style.disabled, handles(e) { return e }
+        let candidates = [drag?.target.current(in: runtime), currentPressElement()]
+        gestures.drag = drag
+        for candidate in candidates {
+            if let e = candidate, !e.style.disabled, !isBusy(e), handles(e) { return e }
         }
         return nil
     }

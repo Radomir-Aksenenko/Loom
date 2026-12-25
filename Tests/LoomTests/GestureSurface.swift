@@ -22,6 +22,7 @@ class GestureSurface: LoomGestureHost {
     var heldModifiers: LoomModifierFlags = []
     var isInWindow = true
     var tracksPointer = false
+    var resolvesPinchWithoutBegan = true
     var monitors: [PinchMonitor] = []
     var finishedDrags = 0
     private let size = CGSize(width: 400, height: 300)

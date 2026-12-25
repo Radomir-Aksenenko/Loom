@@ -1,6 +1,6 @@
 {
   "rule": "The rules, state and timing of a control are written once for every platform, in LoomCore or LoomUI (docs/architecture.md, One implementation, thin shells). A new file of LoomDesktop needs a line in Tests/Fixtures/one-implementation.json: under shell or drawing with its reason, or under controls when it only draws a control or passes its input on.",
-  "mostLinesOfScreen": 4293,
+  "mostLinesOfScreen": 4268,
   "shell": {
     "Android.swift": "the Android activity",
     "Announcements.swift": "words that the app says to a screen reader",
@@ -137,7 +137,6 @@
     "Cubes.swift",
     "CursorChecks.swift",
     "DocumentHost.swift",
-    "DragGesture.swift",
     "EditMenu.swift",
     "ElasticEdge.swift",
     "ElementBodies.swift",
@@ -156,7 +155,6 @@
     "GlassWave.swift",
     "Glide.swift",
     "HeldKeys.swift",
-    "HeldView.swift",
     "HostedPointer.swift",
     "HostMenu.swift",
     "KeyboardFocus.swift",

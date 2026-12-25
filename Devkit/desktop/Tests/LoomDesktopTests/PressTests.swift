@@ -582,4 +582,28 @@ final class PressTests: XCTestCase {
         XCTAssertEqual(doubleClick(100), [])
         XCTAssertEqual(doubleClick(167), ["size 1"])
     }
+
+    func testPressesAndDoubleTapsReportLogicalXInRightToLeft() throws {
+        let document = try LoomCompiler.compile("""
+        Rect().frame(width: 40, height: 40).margin(leading: 30, top: 10)
+            .onPress { emit("press", pressed, x, y) }
+            .onDoubleTap { emit("double", x, y) }
+        """)
+        let size = CGSize(width: 100, height: 100), inside = CGPoint(x: 40, y: 30), outside = CGPoint(x: 10, y: 5)
+        let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: true)
+        var events: [String] = []
+        screen.emitted = { name, args in
+            events.append(([name] + args.map(\.text)).joined(separator: " "))
+            return true
+        }
+        screen.frame(size, scale: 1, time: 0)
+        screen.down(inside, button: 0, clicks: 1, modifiers: 0)
+        screen.move(outside, held: true)
+        screen.up(outside, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["press true 30 20", "press false 60 -5"])
+        events = []
+        screen.down(inside, button: 0, clicks: 2, modifiers: 0)
+        screen.up(inside, button: 0, clicks: 2, modifiers: 0)
+        XCTAssertEqual(events, ["press true 30 20", "press false 30 20", "double 30 20"])
+    }
 }

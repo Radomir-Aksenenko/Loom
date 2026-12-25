@@ -325,4 +325,26 @@ final class DragTests: XCTestCase {
         screen.move(start, held: false)
         XCTAssertEqual(drag(screen, start, next), ["drag 20 true false", "drag 20 false true", "drag 20 true false"])
     }
+
+    func testALongPressWithADelayArmsAnUpdatedLazyRowDrag() throws {
+        let screen = try open("""
+        state items = map(range(0, 50), i => ["id": i, "v": i])
+        ScrollView {
+            List(spacing: 0) {
+                for item in items key item.id {
+                    VStack { Rect().fillWidth().frame(height: 40).onLongPress(delay: 0.2) { emit("hold", item.v) } }
+                        .onDrag { emit("drag", item.v, dx, ended) }
+                }
+            }
+        }
+        """)
+        let start = CGPoint(x: 100, y: 20), next = CGPoint(x: 101, y: 20)
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.show(["items": .list((0..<50).map { .record(["id": .int($0), "v": .int($0 + 100)]) })])
+        screen.frame(size, scale: 1, time: 0.1)
+        screen.frame(size, scale: 1, time: 0.3)
+        screen.move(next, held: true)
+        screen.up(next, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["hold 100", "drag 100 1 false", "drag 100 1 true"])
+    }
 }

@@ -38,6 +38,8 @@ package protocol LoomGestureHost: AnyObject {
     var gestures: LoomGestureState { get set }
     var dragThreshold: CGFloat { get }
     var heldModifiers: LoomModifierFlags { get }
+    var directInputEvents: Bool { get }
+    var resolvesPinchWithoutBegan: Bool { get }
     var isInWindow: Bool { get }
     var tracksPointer: Bool { get set }
 
@@ -49,4 +51,34 @@ package protocol LoomGestureHost: AnyObject {
     func updateIfPending()
     func updateNow()
     func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor
+    func isBusy(_ e: Element) -> Bool
+    func logicalX(_ x: CGFloat, in e: Element) -> CGFloat
+    func localPoint(_ p: CGPoint, in e: Element) -> CGPoint
+    func endTrackingPointer()
+    func pointerPinchTarget(_ kind: LoomEventKind) -> Element?
+}
+
+package extension LoomGestureHost {
+    var directInputEvents: Bool { false }
+    var resolvesPinchWithoutBegan: Bool { true }
+
+    func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+
+    func logicalX(_ x: CGFloat, in e: Element) -> CGFloat { e.rightToLeft ? e.frame.width - x : x }
+
+    func localPoint(_ p: CGPoint, in e: Element) -> CGPoint {
+        let origin = rect(of: e).origin
+        return CGPoint(x: logicalX(p.x - origin.x, in: e), y: p.y - origin.y)
+    }
+
+    func endTrackingPointer() { tracksPointer = false }
+
+    func pointerPinchTarget(_ kind: LoomEventKind) -> Element? {
+        activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil }
+    }
+
+    func followGestureTargets() {
+        _ = gestures.drag?.target.current(in: runtime)
+        _ = gestures.press?.current(in: runtime)
+    }
 }

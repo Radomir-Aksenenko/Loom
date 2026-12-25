@@ -233,4 +233,20 @@ final class ScrollEventTests: XCTestCase {
         screen.scroll(point, dx: 0, dy: -50, precise: true)
         XCTAssertEqual(events, ["began 0", "changed 20"])
     }
+
+    func testScrollHandlerAndActionYieldToControlsAbove() throws {
+        let screen = try open("""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 80).onScroll { emit("surface", dy) }.yieldsToControls(true)
+            Rect().frame(width: 60, height: 40).margin(leading: 10, top: 10).onTap { }
+            ScrollView { Rect().frame(width: 60, height: 200) }.frame(width: 60, height: 40).margin(leading: 100, top: 10)
+        }
+        """)
+        let button = CGPoint(x: 30, y: 30), list = CGPoint(x: 130, y: 30)
+        XCTAssertNotNil(screen.scrollHandler(at: button))
+        XCTAssertNil(screen.scrollHandler(at: list))
+        XCTAssertNotNil(screen.scrollAction(at: button, dx: 0, dy: -12, precise: true))
+        XCTAssertNil(screen.scrollAction(at: list, dx: 0, dy: -12, precise: true))
+        XCTAssertEqual(events, ["-12"])
+    }
 }

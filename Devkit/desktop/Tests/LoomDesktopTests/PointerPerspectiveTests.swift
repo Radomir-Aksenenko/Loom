@@ -88,4 +88,23 @@ final class PointerPerspectiveTests: XCTestCase {
             XCTAssertEqual(screen.runtime.value(of: "top")?.asDouble, offset, look)
         }
     }
+
+    func testAPinchAndTurnReportDrawnCoordinatesOnATiltedView() throws {
+        let screen = try open("""
+        Rect().fill("red").frame(width: 100, height: 60)
+            .onMagnify { emit("pinch", x, y) }
+            .onRotate { emit("turn", x, y) }
+            \(tilt)
+        """)
+        let target = drawn(80, 20)
+        screen.pinch(target, by: 0, .began)
+        screen.pinch(target, by: 0.25, .ended)
+        screen.twist(target, by: 0, .began)
+        screen.twist(target, by: 5, .ended)
+        XCTAssertEqual(events.count, 4)
+        for event in events {
+            XCTAssertEqual(event[0], 80, accuracy: 0.01)
+            XCTAssertEqual(event[1], 20, accuracy: 0.01)
+        }
+    }
 }

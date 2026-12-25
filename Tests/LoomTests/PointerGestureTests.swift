@@ -236,4 +236,87 @@ final class PointerGestureTests: XCTestCase {
         host.pressEnd(at: nil)
         XCTAssertEqual(host.list("log"), [.bool(true), .bool(false)])
     }
+
+    func testPressAndDoubleTapReportLogicalXInRightToLeft() throws {
+        let host = try surface("""
+        .onPress { log = log + [[pressed, x, y]] }
+        .onDoubleTap { log = log + [[x, y]] }
+        """, rightToLeft: true)
+        let frame = host.rect(of: try XCTUnwrap(host.runtime.root.layoutChildren.first))
+        let press = CGPoint(x: frame.minX + 10, y: frame.midY)
+        let release = CGPoint(x: frame.maxX + 20, y: frame.midY + 5)
+        host.pressBegin(at: press)
+        host.pressEnd(at: release)
+        host.doubleTapMouseUp(press, clicks: 2)
+        XCTAssertEqual(host.list("log"), [
+            .list([.bool(true), .double(70), .double(30)]),
+            .list([.bool(false), .double(-20), .double(35)]),
+            .list([.double(70), .double(30)]),
+        ])
+    }
+
+    func testABusyDraggedOrPressedViewCannotTakeANewPinch() throws {
+        let host = try GestureSurface("""
+        state locked = false
+        state log = []
+        VStack(spacing: 0) {
+            Rect().frame(width: 400, height: 100).onDrag { locked = true }.onPress { }.onMagnify { log = log + ["top"] }.busy(locked)
+            Rect().frame(width: 400, height: 100).onMagnify { log = log + ["bottom"] }
+        }
+        """)
+        let top = CGPoint(x: 20, y: 50), bottom = CGPoint(x: 20, y: 150)
+        host.pressBegin(at: top)
+        host.gestureMouseDown(top)
+        XCTAssertTrue(host.gestureMouseDragged(bottom))
+        host.updateNow()
+        XCTAssertTrue(host.gestureMagnify(at: bottom, phase: .began, magnification: 0.2))
+        XCTAssertTrue(host.gestureMagnify(at: bottom, phase: .ended, magnification: 0))
+        XCTAssertTrue(host.gestureMouseUp(bottom))
+        host.pressEnd(at: bottom)
+        XCTAssertEqual(host.list("log"), ["bottom", "bottom"])
+    }
+
+    func testArmDragAfterLongPressFollowsLazyRowReplacement() throws {
+        let host = try GestureSurface("""
+        state items = map(range(0, 50), i => ["id": i, "v": i])
+        state log = []
+        ScrollView {
+            List(spacing: 0) {
+                for it in items key it.id {
+                    Rect().fillWidth().frame(height: 40).onLongPress(delay: 0.2) { }.onDrag { log = log + [[it.v, ended]] }
+                }
+            }
+        }
+        """)
+        let start = CGPoint(x: 20, y: 20)
+        host.gestureMouseDown(start, time: 1)
+        host.runtime.set("items", .list((0..<50).map { .record(["id": .int($0), "v": .int($0 + 100)]) }))
+        host.updateNow()
+        let updated = try XCTUnwrap(host.hit(host.runtime.root, start) { $0.style.onLongPress != nil }?.0)
+        host.gestures.drag?.target.element = nil
+        host.armDragAfterLongPress(updated)
+        XCTAssertTrue(host.gestures.drag?.active == true)
+        XCTAssertTrue(host.gestureMouseDragged(CGPoint(x: 21, y: 20), time: 1.1))
+        XCTAssertTrue(host.gestureMouseUp(CGPoint(x: 21, y: 20), time: 1.2))
+        XCTAssertEqual(host.list("log"), [.list([.int(100), .bool(false)]), .list([.int(100), .bool(true)])])
+    }
+
+    func testChangedAfterCancelledIsIgnoredWhenResolvesPinchWithoutBeganIsFalse() throws {
+        let host = try GestureSurface("""
+        state log = []
+        VStack(spacing: 0) {
+            Rect().frame(width: 400, height: 100).onMagnify { log = log + [["top", ended, cancelled]] }
+            Rect().frame(width: 400, height: 100).onMagnify { log = log + [["bottom", ended, cancelled]] }
+        }
+        """)
+        host.resolvesPinchWithoutBegan = false
+        let top = CGPoint(x: 20, y: 50), bottom = CGPoint(x: 20, y: 150)
+        XCTAssertTrue(host.gestureMagnify(at: top, phase: .began, magnification: 0))
+        XCTAssertTrue(host.gestureMagnify(at: bottom, phase: .cancelled, magnification: 0))
+        XCTAssertFalse(host.gestureMagnify(at: bottom, phase: .changed, magnification: 0.5))
+        XCTAssertEqual(host.list("log"), [
+            .list([.string("top"), .bool(false), .bool(false)]),
+            .list([.string("top"), .bool(true), .bool(true)]),
+        ])
+    }
 }

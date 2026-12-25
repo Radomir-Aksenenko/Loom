@@ -1854,12 +1854,7 @@ final class DesktopStage: LoomWindowSystem {
     fileprivate static func pinch(_ kind: LoomEventKind, in window: LoomViewWindow?, at p: CGPoint, by amount: Double, _ phase: Screen.Pinch, reached: @escaping (LoomHostView) -> Void) -> LoomInputEvent {
         let event = Input(kind, in: window, at: p)
         event.onReach = reached
-        event.eventPhase = switch phase {
-        case .began: .began
-        case .changed: .changed
-        case .ended: .ended
-        case .cancelled: .cancelled
-        }
+        event.eventPhase = phase.eventPhase
         if kind == .rotate { event.rotation = Float(amount) } else { event.magnification = CGFloat(amount) }
         return event
     }
