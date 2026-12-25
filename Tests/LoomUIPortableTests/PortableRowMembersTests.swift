@@ -408,8 +408,10 @@ final class PortableRowMembersTests: XCTestCase {
     func testATextGhostKeepsItsPictureAndPlace() throws {
         let host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 10 * 6 * 4), width: 10, height: 6, bytesPerRow: 40, space: LoomRasterSpace.sRGB))
-        let front = LoomTextGhost(image, frame: CGRect(x: 5, y: 5, width: 10, height: 6), scale: 1, tint: LoomColor(red: 1, green: 0, blue: 0, alpha: 1), blurs: true)
+        let front = LoomTextGhost(image, frame: CGRect(x: 5, y: 5, width: 10, height: 6), scale: 1, tint: LoomColor(red: 1, green: 0, blue: 0, alpha: 1), blurs: true, name: "front")
         let back = LoomTextGhost(image, frame: CGRect(x: 5, y: 5, width: 10, height: 6), scale: 1)
+        XCTAssertEqual(front.layer.name, "front")
+        XCTAssertNil(back.layer.name)
         front.attach(to: host)
         back.attach(to: host, below: front)
         XCTAssertEqual(host.layer?.sublayers?.map { $0 === front.layer }, [false, true])

@@ -132,28 +132,68 @@ struct LoomBackingTarget {
     }
 }
 
+public enum LoomLayerSnapshot {
+    public static func image(of layer: LoomHostLayer, native: (scale: CGFloat, space: LoomColorSpace)? = nil) -> LoomPixelImage? {
+        guard let layer = layer as? SimpleLayer else { return nil }
+        return layer.picture ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
+    }
+}
+#endif
+
+#if !LOOM_PORTABLE
+import Foundation
+import LoomCore
+import LoomCoreAnimationCA
+#endif
+
 public final class LoomTextGhost {
     let layer = SimpleLayer()
     private let ink: SimpleLayer?
+    #if LOOM_PORTABLE
     private let blurs: Bool
+    #else
+    private let blur: NSObject?
+    #endif
     public private(set) var image: LoomPixelImage?
 
     public init(_ image: LoomPixelImage? = nil, frame: CGRect = .zero, scale: CGFloat = 0, tint: LoomColor? = nil, blurs: Bool = false, name: String? = nil) {
+        let place: (SimpleLayer, CGRect) -> Void = {
+            $0.frame = $1
+            if scale > 0 { $0.contentsScale = scale }
+        }
+        #if LOOM_PORTABLE
         ink = tint.map { color in
-            let ink = SimpleLayer(frame: CGRect(origin: .zero, size: frame.size))
+            let ink = SimpleLayer()
+            place(ink, CGRect(origin: .zero, size: frame.size))
             (ink.contents, ink.contentsTint) = (image, color)
             return ink
         }
-        (self.image, self.blurs) = (image, blurs)
-        layer.frame = frame
+        self.blurs = blurs
+        #else
+        ink = tint.map { color in
+            let ink = SimpleLayer(), mask = SimpleLayer()
+            ink.backgroundColor = color
+            [ink, mask].forEach { place($0, CGRect(origin: .zero, size: frame.size)) }
+            mask.contents = image
+            ink.mask = mask
+            return ink
+        }
+        blur = blurs ? LoomVariableBlur.filter("gaussianBlur") : nil
+        #endif
+        self.image = image
+        place(layer, frame)
+        layer.name = name
         layer.contents = image
-        if scale > 0 { ([layer] + (ink.map { [$0] } ?? [])).forEach { $0.contentsScale = scale } }
         ink.map(layer.addSublayer)
+        #if !LOOM_PORTABLE
+        if let blur { layer.filters = [blur] }
+        #endif
     }
 
     deinit { layer.removeFromSuperlayer() }
 
     public var frame: CGRect { layer.frame }
+
     public var opacity: Double {
         get { Double(layer.opacity) }
         set { layer.opacity = Float(newValue) }
@@ -166,19 +206,34 @@ public final class LoomTextGhost {
 
     public var blurRadius: Double = 0 {
         didSet {
+            #if LOOM_PORTABLE
             guard blurs, blurRadius != oldValue, let image else { return }
             let scale = max(1, layer.contentsScale)
             layer.contents = blurRadius < 0.25 ? image
                 : LoomImageTransform.apply(image, size: CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale), scale: scale, options: LoomImageOptions(radius: 0, blur: CGFloat(blurRadius))) ?? image
+            #else
+            if blur != nil { layer.setValue(blurRadius, forKeyPath: "filters.gaussianBlur.inputRadius") }
+            #endif
         }
     }
 
     public func attach(to host: LoomHost, below other: LoomTextGhost? = nil) {
-        guard let parent = host.hostView?.layer else { return }
-        if let other, let index = parent.sublayers?.firstIndex(where: { $0 === other.layer }) { parent.insertSublayer(layer, at: UInt32(index)) } else { parent.addSublayer(layer) }
+        #if LOOM_PORTABLE
+        let parent = host.hostView?.layer
+        #else
+        let parent = host.appKitView?.layer
+        #endif
+        guard let parent else { return }
+        if let other, other.layer.superlayer === parent { parent.insertSublayer(layer, below: other.layer) } else { parent.addSublayer(layer) }
     }
 
-    public func pose(y: Double, scale: Double) { layer.setAffineTransform(LoomTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale), tx: 0, ty: CGFloat(y))) }
+    public func pose(y: Double, scale: Double) {
+        #if LOOM_PORTABLE
+        layer.setAffineTransform(LoomTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale), tx: 0, ty: CGFloat(y)))
+        #else
+        layer.setAffineTransform(CGAffineTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale), tx: 0, ty: CGFloat(y)))
+        #endif
+    }
 
     public func mark(_ image: LoomPixelImage) {
         layer.contentsGravity = .center
@@ -191,13 +246,11 @@ public final class LoomTextGhost {
         layer.frame = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
     }
 
-    public func motion(_ carrier: String, in host: LoomHost) -> LoomKeyframePlayer.Target { .play(carrier, on: layer) }
-}
-
-public enum LoomLayerSnapshot {
-    public static func image(of layer: LoomHostLayer, native: (scale: CGFloat, space: LoomColorSpace)? = nil) -> LoomPixelImage? {
-        guard let layer = layer as? SimpleLayer else { return nil }
-        return layer.picture ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
+    public func motion(_ carrier: String, in host: LoomHost) -> LoomKeyframePlayer.Target {
+        #if LOOM_PORTABLE
+        .play(carrier, on: layer)
+        #else
+        .play(carrier, on: layer, flippedParent: host.appKitView?.isFlipped ?? false)
+        #endif
     }
 }
-#endif
