@@ -261,7 +261,7 @@ final class Page {
             type.block(Typesetter.Key(spans: [Span(text: title, face: type.palette.face(FontSpec(size: size, weight: weight)), ink: Ink(0, 0, 0))], width: .infinity, limit: 1)).size.width.rounded(.up)
         }
         let values: [String: Value] = [
-            "moves": .bool(shown != nil), "leaves": .bool(leaves), "away": .double(Double(away)), "surface": Card.hex(content.background), "fade": Card.hex(content.background.opaque(0)),
+            "moves": .bool(shown != nil), "leaves": .bool(leaves), "away": .double(Double(away * forward)), "surface": Card.hex(content.background), "fade": Card.hex(content.background.opaque(0)),
             "top": .double(Double(top)), "room": .double(Double(max(0, size.height - top))), "edge": .bool(shownSections?.scrolled ?? (list.map { $0.scrollOffset.y > 0 } == true)),
             "sections": shownSections?.value ?? .null, "covered": .bool(shownSections != nil),
             "height": .double(Double(PageBar.height)), "button": .double(Double(PageBar.button)), "gap": .double(Double(PageBar.gap)), "margin": .double(Double(PageBar.margin)),

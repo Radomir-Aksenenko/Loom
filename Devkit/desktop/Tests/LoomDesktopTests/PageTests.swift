@@ -512,6 +512,38 @@ final class PageTests: XCTestCase {
         _ = lift()
     }
 
+    func testARightToLeftPageLeavesToTheOtherSide() throws {
+        try "{\"direction\": \"rtl\"}".write(to: folder.appendingPathComponent("next.mock.json"), atomically: true, encoding: .utf8)
+        let page = try open("on leave() { emit(\"close\") }\nRect().fillWidth().fillHeight()")
+        try press("escape")
+        XCTAssertEqual(Desktop.layers.count, 1)
+        XCTAssertTrue(Desktop.screen === page.window)
+        let start = time, pop = LoomPageTurn(isPush: false, width: 480, duration: 0.4)
+        for elapsed in [0.05, 0.1, 0.2, 0.3] {
+            draw(after: start + elapsed - time)
+            let frame = pop.frame(at: elapsed)
+            XCTAssertEqual(x(page.content), -frame.upperX, accuracy: 0.001)
+            XCTAssertEqual(x(below), -frame.lowerX, accuracy: 0.001)
+        }
+        click(CGPoint(x: 475, y: 600))
+        XCTAssertEqual(below.runtime.value(of: "clicks"), .int(1))
+        rest()
+        XCTAssertTrue(Desktop.screen === below)
+
+        try tap("open")
+        rest()
+        let second = try XCTUnwrap(Desktop.layers.last?.page)
+        for dx: Float in [-4, 0, -30] { pan(dx) }
+        XCTAssertEqual(x(second.content), -30, accuracy: 0.001)
+        second.content.send("leave")
+        draw()
+        XCTAssertEqual(x(second.content), -30, accuracy: 0.001)
+        draw(after: 0.05)
+        XCTAssertLessThan(x(second.content), -30)
+        rest()
+        XCTAssertTrue(Desktop.screen === below)
+    }
+
     func testAPageThatClosesUnderTheFingersLeavesTheOthersAlone() throws {
         try write("last", "on leave() { emit(\"close\") }\nRect().fillWidth().fillHeight()")
         let middle = try open("Rect().fillWidth().fillHeight().onTap { emit(\"open\", \"last\") }.id(\"more\")")
