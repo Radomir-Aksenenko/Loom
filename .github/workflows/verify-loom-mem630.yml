@@ -1,0 +1,27 @@
+name: Verify Loom GPUI Memory Caches (#630)
+
+on:
+  push:
+    branches:
+      - ci/verify-loom-mem630
+
+jobs:
+  macos-gpui-tests:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Devkit/gpui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Devkit/gpui
+      - name: Check glass and v2 with clippy
+        run: cargo clippy --lib --tests -- -W warnings
+      - name: Run glass, budget, and v2 tests on macOS
+        run: cargo test --lib -- glass budget v2::
