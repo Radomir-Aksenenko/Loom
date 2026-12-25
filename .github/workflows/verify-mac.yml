@@ -1,10 +1,10 @@
-name: Verify Loom GPUI Memory Caches (#630)
-
+name: verify-loom-mem630
 on:
   push:
     branches:
       - ci/verify-loom-mem630
-
+permissions:
+  contents: read
 jobs:
   macos-gpui-tests:
     runs-on: macos-15
