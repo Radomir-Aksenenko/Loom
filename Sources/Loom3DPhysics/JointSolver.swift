@@ -237,12 +237,24 @@ extension P3World {
         wideImpulses.resize(bundles.count * P3JointSlot.count, FW())
         let wide = wideImpulses
         for k in 0..<bundles.count {
-            for lane in 0..<Int(bundles[k].lanes) {
-                let base = Int(bundles[k].joint[lane]) * P3JointSlot.count
-                for slot in 0..<P3JointSlot.count { wide[k * P3JointSlot.count + slot][lane] = impulses[base + slot] }
+            let b = bundles[k]
+            let slotCount = Self.activeSlots(b.type, motor: b.hasMotor, spring: b.hasSpring, limit: b.hasLimit)
+            let wideBase = k * P3JointSlot.count
+            for lane in 0..<Int(b.lanes) {
+                let base = Int(b.joint[lane]) * P3JointSlot.count
+                for slot in 0..<slotCount { wide[wideBase + slot][lane] = impulses[base + slot] }
             }
         }
         placeJoints(h: h, soft: soft)
+    }
+
+    @inline(__always) private static func activeSlots(_ type: P3JointType, motor: Bool, spring: Bool, limit: Bool) -> Int {
+        if motor || spring || limit { return P3JointSlot.count }
+        switch type {
+        case .ball, .distance: return 3
+        case .hinge, .wheel: return 5
+        case .fixed, .slider: return 6
+        }
     }
 
     private func groupJoints() {
@@ -313,22 +325,34 @@ extension P3World {
         bundle.IB.c2[lane] = IB.columns.2
         bundle.rA0[lane] = rotate(qA, jt.localA - sims[a].localCenter)
         bundle.rB0[lane] = rotate(qB, jt.localB - sims[b].localCenter)
-        bundle.axisA0[lane] = rotate(qA, jt.localAxisA)
-        bundle.axisB0[lane] = rotate(qB, jt.localAxisB)
         bundle.dCenter[lane] = sims[b].c - sims[a].c
-        bundle.qA0.set(lane, qA)
-        bundle.qB0.set(lane, qB)
-        bundle.rest.set(lane, jt.refQ.conjugate)
-        bundle.localAxis[lane] = jt.localAxisA
-        bundle.length[lane] = jt.length
-        bundle.lower[lane] = jt.lower
-        bundle.upper[lane] = jt.upper
-        bundle.speed[lane] = jt.motorSpeed
-        bundle.force[lane] = jt.maxMotorForce * h
-        let spring = P3Softness(hertz: jt.hertz, zeta: jt.dampingRatio, h: h)
-        bundle.springRate[lane] = spring.biasRate
-        bundle.springMass[lane] = spring.massScale
-        bundle.springImpulse[lane] = spring.impulseScale
+        if bundle.type != .ball {
+            bundle.axisA0[lane] = rotate(qA, jt.localAxisA)
+            bundle.axisB0[lane] = rotate(qB, jt.localAxisB)
+            if bundle.type == .distance {
+                bundle.length[lane] = jt.length
+            }
+            if bundle.type == .fixed || bundle.type == .slider || (bundle.type == .hinge && (bundle.hasSpring || bundle.hasLimit)) {
+                bundle.qA0.set(lane, qA)
+                bundle.qB0.set(lane, qB)
+                bundle.rest.set(lane, jt.refQ.conjugate)
+                bundle.localAxis[lane] = jt.localAxisA
+            }
+        }
+        if bundle.hasLimit {
+            bundle.lower[lane] = jt.lower
+            bundle.upper[lane] = jt.upper
+        }
+        if bundle.hasMotor {
+            bundle.speed[lane] = jt.motorSpeed
+            bundle.force[lane] = jt.maxMotorForce * h
+        }
+        if bundle.hasSpring {
+            let spring = P3Softness(hertz: jt.hertz, zeta: jt.dampingRatio, h: h)
+            bundle.springRate[lane] = spring.biasRate
+            bundle.springMass[lane] = spring.massScale
+            bundle.springImpulse[lane] = spring.impulseScale
+        }
     }
 
     func placeJoints(h: Float, soft: P3Softness) {
@@ -414,13 +438,14 @@ extension P3World {
     func warmStartJoints() {
         let states = states, bundles = jointBundles, impulses = wideImpulses
         for k in 0..<bundles.count {
-            let i = k * P3JointSlot.count, axis = bundles[k].axis, u1 = bundles[k].u1, u2 = bundles[k].u2
+            let b = bundles[k]
+            let i = k * P3JointSlot.count, axis = b.axis, u1 = b.u1, u2 = b.u2
             let linear = P3V3W(x: impulses[i], y: impulses[i + 1], z: impulses[i + 2])
             let angular = P3V3W(x: impulses[i + 3], y: impulses[i + 4], z: impulses[i + 5])
             let axial = impulses[i + P3JointSlot.axial], lower = impulses[i + P3JointSlot.lower]
             let upper = impulses[i + P3JointSlot.upper], spring = impulses[i + P3JointSlot.spring]
             var P = linear, L = P3V3W()
-            switch bundles[k].type {
+            switch b.type {
             case .ball: break
             case .fixed: L = angular
             case .hinge: L = angular.x * u1 + angular.y * u2 + (axial + lower - upper + spring) * axis
@@ -432,14 +457,8 @@ extension P3World {
                 P = linear.x * u1 + linear.y * u2 + (lower - upper + spring) * axis
                 L = angular.x * u1 + angular.y * u2 + axial * axis
             }
-            bundles[k].pushA = -bundles[k].mA * P
-            bundles[k].turnA = bundles[k].IA * -(bundles[k].armA.cross(P) + L)
-            bundles[k].pushB = bundles[k].mB * P
-            bundles[k].turnB = bundles[k].IB * (bundles[k].armB.cross(P) + L)
-        }
-        for k in 0..<bundles.count {
-            push(states, bundles[k].a, bundles[k].writeA, bundles[k].pushA, bundles[k].turnA)
-            push(states, bundles[k].b, bundles[k].writeB, bundles[k].pushB, bundles[k].turnB)
+            push(states, b.a, b.writeA, -b.mA * P, b.IA * -(b.armA.cross(P) + L))
+            push(states, b.b, b.writeB, b.mB * P, b.IB * (b.armB.cross(P) + L))
         }
     }
 
@@ -452,43 +471,140 @@ extension P3World {
     }
 
     func solveJoints(useBias: Bool) {
+        if useBias {
+            solveJointsBiased()
+        } else {
+            solveJointsRelaxed()
+        }
+    }
+
+    private func solveJointsBiased() {
         let states = states, bundles = jointBundles, rows = jointRows, impulses = wideImpulses
         for k in 0..<bundles.count {
-            let a = bundles[k].a, b = bundles[k].b, mA = bundles[k].mA, mB = bundles[k].mB
+            let bundle = bundles[k]
+            let a = bundle.a, b = bundle.b, mA = bundle.mA, mB = bundle.mB
             var A = gatherVelocities(states, a), B = gatherVelocities(states, b)
-            for r in Int(bundles[k].firstRow)..<Int(bundles[k].endRow) {
-                let line = rows[r].line, angularA = rows[r].angularA, angularB = rows[r].angularB
-                let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
-                let plane: FW = line.x * vx + line.y * vy
-                let along: FW = plane + line.z * vz
-                let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
-                let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
-                let use = useBias ? rows[r].biased : rows[r].relaxed
-                let old = impulses[rows[r].impulse]
-                let speed: FW = along + turnB - turnA
-                let error: FW = speed - rows[r].target + use.bias
-                let lambda: FW = use.gain * error - use.decay * old
-                let new = vmin(vmax(old + lambda, rows[r].lower), rows[r].upper)
-                let applied = new - old
-                impulses[rows[r].impulse] = new
-                let pushA = mA * applied, pushB = mB * applied
-                A.vx -= pushA * line.x; A.vy -= pushA * line.y; A.vz -= pushA * line.z
-                B.vx += pushB * line.x; B.vy += pushB * line.y; B.vz += pushB * line.z
-                let responseA = rows[r].responseA, responseB = rows[r].responseB
-                A.wx -= applied * responseA.x; A.wy -= applied * responseA.y; A.wz -= applied * responseA.z
-                B.wx += applied * responseB.x; B.wy += applied * responseB.y; B.wz += applied * responseB.z
+            let unbounded = !bundle.hasMotor && !bundle.hasLimit
+            if unbounded {
+                for r in Int(bundle.firstRow)..<Int(bundle.endRow) {
+                    let row = rows[r]
+                    let line = row.line, angularA = row.angularA, angularB = row.angularB
+                    let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
+                    let along: FW = (line.x * vx + line.y * vy) + line.z * vz
+                    let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
+                    let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
+                    let use = row.biased
+                    let impIndex = row.impulse
+                    let old = impulses[impIndex]
+                    let error: FW = (along + turnB - turnA) + use.bias
+                    let lambda: FW = use.gain * error - use.decay * old
+                    let new = old + lambda
+                    let applied = new - old
+                    impulses[impIndex] = new
+                    let pushA = mA * applied, pushB = mB * applied
+                    A.vx -= pushA * line.x; A.vy -= pushA * line.y; A.vz -= pushA * line.z
+                    B.vx += pushB * line.x; B.vy += pushB * line.y; B.vz += pushB * line.z
+                    let responseA = row.responseA, responseB = row.responseB
+                    A.wx -= applied * responseA.x; A.wy -= applied * responseA.y; A.wz -= applied * responseA.z
+                    B.wx += applied * responseB.x; B.wy += applied * responseB.y; B.wz += applied * responseB.z
+                }
+            } else {
+                for r in Int(bundle.firstRow)..<Int(bundle.endRow) {
+                    let row = rows[r]
+                    let line = row.line, angularA = row.angularA, angularB = row.angularB
+                    let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
+                    let along: FW = (line.x * vx + line.y * vy) + line.z * vz
+                    let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
+                    let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
+                    let use = row.biased
+                    let impIndex = row.impulse
+                    let old = impulses[impIndex]
+                    let speed: FW = along + turnB - turnA
+                    let error: FW = speed - row.target + use.bias
+                    let lambda: FW = use.gain * error - use.decay * old
+                    let new = vmin(vmax(old + lambda, row.lower), row.upper)
+                    let applied = new - old
+                    impulses[impIndex] = new
+                    let pushA = mA * applied, pushB = mB * applied
+                    A.vx -= pushA * line.x; A.vy -= pushA * line.y; A.vz -= pushA * line.z
+                    B.vx += pushB * line.x; B.vy += pushB * line.y; B.vz += pushB * line.z
+                    let responseA = row.responseA, responseB = row.responseB
+                    A.wx -= applied * responseA.x; A.wy -= applied * responseA.y; A.wz -= applied * responseA.z
+                    B.wx += applied * responseB.x; B.wy += applied * responseB.y; B.wz += applied * responseB.z
+                }
             }
-            scatterVelocities(states, a, bundles[k].writeA, A)
-            scatterVelocities(states, b, bundles[k].writeB, B)
+            scatterVelocities(states, a, bundle.writeA, A)
+            scatterVelocities(states, b, bundle.writeB, B)
+        }
+    }
+
+    private func solveJointsRelaxed() {
+        let states = states, bundles = jointBundles, rows = jointRows, impulses = wideImpulses
+        for k in 0..<bundles.count {
+            let bundle = bundles[k]
+            let a = bundle.a, b = bundle.b, mA = bundle.mA, mB = bundle.mB
+            var A = gatherVelocities(states, a), B = gatherVelocities(states, b)
+            let plainHold = !bundle.hasMotor && !bundle.hasSpring && !bundle.hasLimit
+            if plainHold {
+                for r in Int(bundle.firstRow)..<Int(bundle.endRow) {
+                    let row = rows[r]
+                    let line = row.line, angularA = row.angularA, angularB = row.angularB
+                    let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
+                    let along: FW = (line.x * vx + line.y * vy) + line.z * vz
+                    let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
+                    let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
+                    let impIndex = row.impulse
+                    let old = impulses[impIndex]
+                    let lambda: FW = row.relaxed.gain * (along + turnB - turnA)
+                    let new = old + lambda
+                    let applied = new - old
+                    impulses[impIndex] = new
+                    let pushA = mA * applied, pushB = mB * applied
+                    A.vx -= pushA * line.x; A.vy -= pushA * line.y; A.vz -= pushA * line.z
+                    B.vx += pushB * line.x; B.vy += pushB * line.y; B.vz += pushB * line.z
+                    let responseA = row.responseA, responseB = row.responseB
+                    A.wx -= applied * responseA.x; A.wy -= applied * responseA.y; A.wz -= applied * responseA.z
+                    B.wx += applied * responseB.x; B.wy += applied * responseB.y; B.wz += applied * responseB.z
+                }
+            } else {
+                for r in Int(bundle.firstRow)..<Int(bundle.endRow) {
+                    let row = rows[r]
+                    let line = row.line, angularA = row.angularA, angularB = row.angularB
+                    let vx: FW = B.vx - A.vx, vy: FW = B.vy - A.vy, vz: FW = B.vz - A.vz
+                    let along: FW = (line.x * vx + line.y * vy) + line.z * vz
+                    let turnB = angularB.x * B.wx + angularB.y * B.wy + angularB.z * B.wz
+                    let turnA = angularA.x * A.wx + angularA.y * A.wy + angularA.z * A.wz
+                    let use = row.relaxed
+                    let impIndex = row.impulse
+                    let old = impulses[impIndex]
+                    let speed: FW = along + turnB - turnA
+                    let error: FW = speed - row.target + use.bias
+                    let lambda: FW = use.gain * error - use.decay * old
+                    let new = vmin(vmax(old + lambda, row.lower), row.upper)
+                    let applied = new - old
+                    impulses[impIndex] = new
+                    let pushA = mA * applied, pushB = mB * applied
+                    A.vx -= pushA * line.x; A.vy -= pushA * line.y; A.vz -= pushA * line.z
+                    B.vx += pushB * line.x; B.vy += pushB * line.y; B.vz += pushB * line.z
+                    let responseA = row.responseA, responseB = row.responseB
+                    A.wx -= applied * responseA.x; A.wy -= applied * responseA.y; A.wz -= applied * responseA.z
+                    B.wx += applied * responseB.x; B.wy += applied * responseB.y; B.wz += applied * responseB.z
+                }
+            }
+            scatterVelocities(states, a, bundle.writeA, A)
+            scatterVelocities(states, b, bundle.writeB, B)
         }
     }
 
     func storeJoints() {
         let bundles = jointBundles, wide = wideImpulses, impulses = jointImpulses
         for k in 0..<bundles.count {
-            for lane in 0..<Int(bundles[k].lanes) {
-                let base = Int(bundles[k].joint[lane]) * P3JointSlot.count
-                for slot in 0..<P3JointSlot.count { impulses[base + slot] = wide[k * P3JointSlot.count + slot][lane] }
+            let b = bundles[k]
+            let slotCount = Self.activeSlots(b.type, motor: b.hasMotor, spring: b.hasSpring, limit: b.hasLimit)
+            let wideBase = k * P3JointSlot.count
+            for lane in 0..<Int(b.lanes) {
+                let base = Int(b.joint[lane]) * P3JointSlot.count
+                for slot in 0..<slotCount { impulses[base + slot] = wide[wideBase + slot][lane] }
             }
         }
     }

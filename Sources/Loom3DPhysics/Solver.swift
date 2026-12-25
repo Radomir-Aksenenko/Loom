@@ -134,24 +134,52 @@ struct P3ContactKernels {
         scatterVelocities(st, c.b, c.writeB, B)
     }
 
-    @inline(__always) func solve(_ k: Int, invH: Float, maxBias: Float, useBias: Bool) {
-        solve(&bundles[k], invH: invH, maxBias: maxBias, useBias: useBias)
+    @inline(__always) func solve(_ k: Int, invH: Float, maxBias: Float, useBias: Bool, hasDeltas: Bool) {
+        if useBias {
+            if hasDeltas {
+                solveBiased(&bundles[k], invH: invH, maxBias: maxBias)
+            } else {
+                solveBiasedZeroDelta(&bundles[k], invH: invH, maxBias: maxBias)
+            }
+        } else {
+            solveRelaxed(&bundles[k])
+        }
     }
 
-    @inline(__always) private func solve(_ c: inout P3Bundle, invH: Float, maxBias: Float, useBias: Bool) {
+    @inline(__always) private func solveRelaxed(_ c: inout P3Bundle) {
+        var A = gatherVelocities(st, c.a)
+        var B = gatherVelocities(st, c.b)
+        let nx = c.nx, ny = c.ny, nz = c.nz
+        let mA = c.mA, mB = c.mB
+        let zero = FW()
+        let first = Int(c.point)
+        var total = zero
+        for i in 0..<Int(c.pointCount) {
+            let p = points[first + i]
+            let vn = dot3w(B.vx - A.vx, B.vy - A.vy, B.vz - A.vz, nx, ny, nz)
+                + dot3w(B.wx, B.wy, B.wz, p.crBx, p.crBy, p.crBz)
+                - dot3w(A.wx, A.wy, A.wz, p.crAx, p.crAy, p.crAz)
+            let old = p.nImp
+            let impulse = nmad(p.nMass, vn, zero)
+            let newImpulse = vmax(old + impulse, zero)
+            let applied = newImpulse - old
+            points[first + i].nImp = newImpulse
+            points[first + i].maxN = vmax(p.maxN, applied)
+            total += newImpulse
+            applyLinear(&A, &B, mA, mB, applied * nx, applied * ny, applied * nz)
+            A.wx = nmad(applied, p.icrAx, A.wx); A.wy = nmad(applied, p.icrAy, A.wy); A.wz = nmad(applied, p.icrAz, A.wz)
+            B.wx = mad(applied, p.icrBx, B.wx); B.wy = mad(applied, p.icrBy, B.wy); B.wz = mad(applied, p.icrBz, B.wz)
+        }
+        solveFriction(&c, &A, &B, total, nx, ny, nz, mA, mB)
+    }
+
+    @inline(__always) private func solveBiasedZeroDelta(_ c: inout P3Bundle, invH: Float, maxBias: Float) {
         var A = gatherVelocities(st, c.a)
         var B = gatherVelocities(st, c.b)
         let nx = c.nx, ny = c.ny, nz = c.nz
         let mA = c.mA, mB = c.mB
         let zero = FW()
         let one = FW(repeating: 1)
-        var dpn = zero
-        var dA = P3RotW(dpx: zero, dpy: zero, dpz: zero, tx: zero, ty: zero, tz: zero), dB = dA
-        if useBias {
-            dA = gatherDeltas(st, c.a)
-            dB = gatherDeltas(st, c.b)
-            dpn = dot3w(dB.dpx - dA.dpx, dB.dpy - dA.dpy, dB.dpz - dA.dpz, nx, ny, nz)
-        }
         let biasRate = c.biasRate, massScale = c.massScale, impulseScale = c.impulseScale
         let negMaxBias = FW(repeating: -maxBias)
         let invHW = FW(repeating: invH)
@@ -159,15 +187,12 @@ struct P3ContactKernels {
         var total = zero
         for i in 0..<Int(c.pointCount) {
             let p = points[first + i]
-            var bias = zero, ms = one, isc = zero
-            if useBias {
-                let s = dpn + dot3w(dB.tx, dB.ty, dB.tz, p.crBx, p.crBy, p.crBz) - dot3w(dA.tx, dA.ty, dA.tz, p.crAx, p.crAy, p.crAz) + p.base
-                let soft = vstep(s, zero)
-                let hard = one - soft
-                bias = soft * vmax(biasRate * s, negMaxBias) + hard * (s * invHW)
-                ms = mad(soft, massScale, hard)
-                isc = soft * impulseScale
-            }
+            let s = p.base
+            let soft = vstep(s, zero)
+            let hard = one - soft
+            let bias = soft * vmax(biasRate * s, negMaxBias) + hard * (s * invHW)
+            let ms = mad(soft, massScale, hard)
+            let isc = soft * impulseScale
             let vn = dot3w(B.vx - A.vx, B.vy - A.vy, B.vz - A.vz, nx, ny, nz)
                 + dot3w(B.wx, B.wy, B.wz, p.crBx, p.crBy, p.crBz)
                 - dot3w(A.wx, A.wy, A.wz, p.crAx, p.crAy, p.crAz)
@@ -182,6 +207,51 @@ struct P3ContactKernels {
             A.wx = nmad(applied, p.icrAx, A.wx); A.wy = nmad(applied, p.icrAy, A.wy); A.wz = nmad(applied, p.icrAz, A.wz)
             B.wx = mad(applied, p.icrBx, B.wx); B.wy = mad(applied, p.icrBy, B.wy); B.wz = mad(applied, p.icrBz, B.wz)
         }
+        solveFriction(&c, &A, &B, total, nx, ny, nz, mA, mB)
+    }
+
+    @inline(__always) private func solveBiased(_ c: inout P3Bundle, invH: Float, maxBias: Float) {
+        var A = gatherVelocities(st, c.a)
+        var B = gatherVelocities(st, c.b)
+        let nx = c.nx, ny = c.ny, nz = c.nz
+        let mA = c.mA, mB = c.mB
+        let zero = FW()
+        let one = FW(repeating: 1)
+        let dA = gatherDeltas(st, c.a)
+        let dB = gatherDeltas(st, c.b)
+        let dpn = dot3w(dB.dpx - dA.dpx, dB.dpy - dA.dpy, dB.dpz - dA.dpz, nx, ny, nz)
+        let biasRate = c.biasRate, massScale = c.massScale, impulseScale = c.impulseScale
+        let negMaxBias = FW(repeating: -maxBias)
+        let invHW = FW(repeating: invH)
+        let first = Int(c.point)
+        var total = zero
+        for i in 0..<Int(c.pointCount) {
+            let p = points[first + i]
+            let s = dpn + dot3w(dB.tx, dB.ty, dB.tz, p.crBx, p.crBy, p.crBz) - dot3w(dA.tx, dA.ty, dA.tz, p.crAx, p.crAy, p.crAz) + p.base
+            let soft = vstep(s, zero)
+            let hard = one - soft
+            let bias = soft * vmax(biasRate * s, negMaxBias) + hard * (s * invHW)
+            let ms = mad(soft, massScale, hard)
+            let isc = soft * impulseScale
+            let vn = dot3w(B.vx - A.vx, B.vy - A.vy, B.vz - A.vz, nx, ny, nz)
+                + dot3w(B.wx, B.wy, B.wz, p.crBx, p.crBy, p.crBz)
+                - dot3w(A.wx, A.wy, A.wz, p.crAx, p.crAy, p.crAz)
+            let old = p.nImp
+            let impulse = nmad(p.nMass * ms, vn + bias, -(isc * old))
+            let newImpulse = vmax(old + impulse, zero)
+            let applied = newImpulse - old
+            points[first + i].nImp = newImpulse
+            points[first + i].maxN = vmax(p.maxN, applied)
+            total += newImpulse
+            applyLinear(&A, &B, mA, mB, applied * nx, applied * ny, applied * nz)
+            A.wx = nmad(applied, p.icrAx, A.wx); A.wy = nmad(applied, p.icrAy, A.wy); A.wz = nmad(applied, p.icrAz, A.wz)
+            B.wx = mad(applied, p.icrBx, B.wx); B.wy = mad(applied, p.icrBy, B.wy); B.wz = mad(applied, p.icrBz, B.wz)
+        }
+        solveFriction(&c, &A, &B, total, nx, ny, nz, mA, mB)
+    }
+
+    @inline(__always) private func solveFriction(_ c: inout P3Bundle, _ A: inout P3VelW, _ B: inout P3VelW, _ total: FW, _ nx: FW, _ ny: FW, _ nz: FW, _ mA: FW, _ mB: FW) {
+        let one = FW(repeating: 1)
         let maxF = c.friction * total
         let dvx = B.vx - A.vx, dvy = B.vy - A.vy, dvz = B.vz - A.vz
         let v1 = dot3w(dvx, dvy, dvz, c.t1x, c.t1y, c.t1z)
@@ -439,10 +509,8 @@ extension P3World {
             let m = Int(meta[k])
             let count = m & 7
             let point = m >> 3
-            out[k] = P3Bundle()
             out[k].point = Int32(point)
             out[k].pointCount = Int32(count)
-            for i in 0..<count { pointBase[point + i] = P3PointW() }
             var flags: UInt32 = 0
             var writeA: UInt32 = 0, writeB: UInt32 = 0
             let first = cs[Int(sl[base])]
@@ -451,6 +519,35 @@ extension P3World {
                 guard ci >= 0 else {
                     out[k].a[j] = first.bodyA
                     out[k].b[j] = first.bodyB
+                    out[k].contact[j] = -1
+                    out[k].mA[j] = 0
+                    out[k].mB[j] = 0
+                    out[k].nx[j] = 0; out[k].ny[j] = 0; out[k].nz[j] = 0
+                    out[k].t1x[j] = 0; out[k].t1y[j] = 0; out[k].t1z[j] = 0
+                    out[k].t2x[j] = 0; out[k].t2y[j] = 0; out[k].t2z[j] = 0
+                    out[k].friction[j] = 0; out[k].restitution[j] = 0
+                    out[k].biasRate[j] = 0; out[k].massScale[j] = 0; out[k].impulseScale[j] = 0
+                    out[k].t1Mass[j] = 0; out[k].t2Mass[j] = 0; out[k].t1Imp[j] = 0; out[k].t2Imp[j] = 0
+                    out[k].twistMass[j] = 0; out[k].twistImp[j] = 0; out[k].twistR[j] = 0
+                    out[k].c1Ax[j] = 0; out[k].c1Ay[j] = 0; out[k].c1Az[j] = 0
+                    out[k].c1Bx[j] = 0; out[k].c1By[j] = 0; out[k].c1Bz[j] = 0
+                    out[k].c2Ax[j] = 0; out[k].c2Ay[j] = 0; out[k].c2Az[j] = 0
+                    out[k].c2Bx[j] = 0; out[k].c2By[j] = 0; out[k].c2Bz[j] = 0
+                    out[k].ic1Ax[j] = 0; out[k].ic1Ay[j] = 0; out[k].ic1Az[j] = 0
+                    out[k].ic1Bx[j] = 0; out[k].ic1By[j] = 0; out[k].ic1Bz[j] = 0
+                    out[k].ic2Ax[j] = 0; out[k].ic2Ay[j] = 0; out[k].ic2Az[j] = 0
+                    out[k].ic2Bx[j] = 0; out[k].ic2By[j] = 0; out[k].ic2Bz[j] = 0
+                    out[k].inAx[j] = 0; out[k].inAy[j] = 0; out[k].inAz[j] = 0
+                    out[k].inBx[j] = 0; out[k].inBy[j] = 0; out[k].inBz[j] = 0
+                    for i in 0..<count {
+                        let pi = point + i
+                        pointBase[pi].crAx[j] = 0; pointBase[pi].crAy[j] = 0; pointBase[pi].crAz[j] = 0
+                        pointBase[pi].crBx[j] = 0; pointBase[pi].crBy[j] = 0; pointBase[pi].crBz[j] = 0
+                        pointBase[pi].icrAx[j] = 0; pointBase[pi].icrAy[j] = 0; pointBase[pi].icrAz[j] = 0
+                        pointBase[pi].icrBx[j] = 0; pointBase[pi].icrBy[j] = 0; pointBase[pi].icrBz[j] = 0
+                        pointBase[pi].base[j] = 0; pointBase[pi].nImp[j] = 0; pointBase[pi].nMass[j] = 0
+                        pointBase[pi].relV[j] = 0; pointBase[pi].maxN[j] = 0
+                    }
                     continue
                 }
                 let c = cs[Int(ci)]
@@ -459,6 +556,9 @@ extension P3World {
                 out[k].a[j] = ia
                 out[k].b[j] = ib
                 out[k].contact[j] = ci
+                out[k].t2Imp[j] = 0
+                out[k].restitution[j] = 0
+                for i in 0..<count { pointBase[point + i].maxN[j] = 0 }
                 let dynA = st[a].flags & P3BodyFlags.dynamic != 0, dynB = st[b].flags & P3BodyFlags.dynamic != 0
                 if dynA { writeA |= 1 << UInt32(j) }
                 if dynB { writeB |= 1 << UInt32(j) }
@@ -482,11 +582,21 @@ extension P3World {
                 let ci = Int(b.contact[lane])
                 if ci < 0 { continue }
                 let count = Int(cs[ci].manifold.count)
-                for i in 0..<count {
-                    var mp = cs[ci].manifold.point(i)
-                    mp.normalImpulse = ps[point + i].nImp[lane]
-                    mp.maxNormalImpulse = ps[point + i].maxN[lane]
-                    cs[ci].manifold.setPoint(i, mp)
+                if count > 0 {
+                    cs[ci].manifold.p0.normalImpulse = ps[point].nImp[lane]
+                    cs[ci].manifold.p0.maxNormalImpulse = ps[point].maxN[lane]
+                    if count > 1 {
+                        cs[ci].manifold.p1.normalImpulse = ps[point + 1].nImp[lane]
+                        cs[ci].manifold.p1.maxNormalImpulse = ps[point + 1].maxN[lane]
+                        if count > 2 {
+                            cs[ci].manifold.p2.normalImpulse = ps[point + 2].nImp[lane]
+                            cs[ci].manifold.p2.maxNormalImpulse = ps[point + 2].maxN[lane]
+                            if count > 3 {
+                                cs[ci].manifold.p3.normalImpulse = ps[point + 3].nImp[lane]
+                                cs[ci].manifold.p3.maxNormalImpulse = ps[point + 3].maxN[lane]
+                            }
+                        }
+                    }
                 }
                 let t1 = V3(b.t1x[lane], b.t1y[lane], b.t1z[lane])
                 let t2 = V3(b.t2x[lane], b.t2y[lane], b.t2z[lane])
@@ -564,7 +674,7 @@ extension P3World {
             r.parallel(bundleCount, block: 16) { lo, hi in
                 self.prepareBundles(lo..<hi, soft: soft, staticSoft: staticSoft)
             }
-            for _ in 0..<substeps {
+            for substep in 0..<substeps {
                 r.parallel(awakeCount, block: 256) { lo, hi in
                     for k in lo..<hi {
                         let i = Int(awakeList[k])
@@ -581,7 +691,8 @@ extension P3World {
                     }
                 }
                 colors({ self.warmStartJoints() }) { kernels.warmStart($0) }
-                colors({ self.solveJoints(useBias: true) }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: true) }
+                let hasDeltas = substep > 0
+                colors({ self.solveJoints(useBias: true) }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: true, hasDeltas: hasDeltas) }
                 r.parallel(awakeCount, block: 256) { lo, hi in
                     for k in lo..<hi {
                         let i = Int(awakeList[k])
@@ -593,7 +704,7 @@ extension P3World {
                 colors({
                     self.placeJoints(h: h, soft: jointSoft)
                     self.solveJoints(useBias: false)
-                }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: false) }
+                }) { kernels.solve($0, invH: invH, maxBias: maxBias, useBias: false, hasDeltas: false) }
             }
             colors({ self.storeJoints() }) { kernels.restitution($0, threshold: threshold) }
             r.parallel(bundleCount, block: 32) { lo, hi in

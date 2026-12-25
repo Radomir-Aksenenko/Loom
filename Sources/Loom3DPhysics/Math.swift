@@ -153,7 +153,11 @@ struct P3Buffer<T> {
 
     subscript(i: Int32) -> T {
         @inline(__always) get { self[Int(i)] }
-        @inline(__always) nonmutating _modify { yield &self[Int(i)] }
+        @inline(__always) nonmutating _modify {
+            let index = Int(i)
+            precondition(UInt(bitPattern: index) < UInt(count))
+            yield &base[index]
+        }
     }
 
     @inline(__always) mutating func append(_ x: T) {
