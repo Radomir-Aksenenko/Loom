@@ -1,0 +1,37 @@
+name: Verify Loom3DPhysicsTests
+
+on:
+  push:
+    branches: [ci/verify-loom-phys]
+
+permissions:
+  contents: read
+
+jobs:
+  physics:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.2 on macOS
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.2.app || xcode-select -p
+      - name: Import Swift signing keys for Swiftly
+        if: runner.os == 'Linux'
+        run: curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - run: swift --version
+      - name: Test Loom3DPhysicsTests
+        shell: bash
+        run: |
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+          fi
+          swift test -c release --filter Loom3DPhysicsTests "${flags[@]}"
