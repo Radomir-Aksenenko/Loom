@@ -86,7 +86,7 @@ struct TextQuote {
     var link: String?
 
     var headerFrame: CGRect? {
-        header == nil ? nil : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: TextQuoteMetrics.headerBar)
+        TextQuoteMetrics.headerFrame(in: frame, hasHeader: header != nil)
     }
 }
 

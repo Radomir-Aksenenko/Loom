@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 protocol FindEntry {
     var sourceRange: NSRange { get }
@@ -22,10 +23,9 @@ struct FindRegistry<Entry: FindEntry> {
 
     func entry(for match: LoomRenderedTextMatch) -> Entry? {
         let id = match.segmentID, range = match.range
-        guard id.generation == generation, entries.indices.contains(id.index), range.location >= 0, range.length > 0 else { return nil }
+        guard id.generation == generation, entries.indices.contains(id.index) else { return nil }
         let entry = entries[id.index]
-        guard range.location <= entry.sourceRange.length, range.length <= entry.sourceRange.length - range.location else { return nil }
-        return entry
+        return LoomFindTextRules.hasNonEmptyRange(range, inLength: entry.sourceRange.length) ? entry : nil
     }
 
     func accepts(_ matches: [LoomRenderedTextMatch], selected: LoomRenderedTextMatch?) -> Bool {

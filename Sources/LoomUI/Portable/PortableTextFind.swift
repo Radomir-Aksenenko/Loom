@@ -107,7 +107,7 @@ extension LoomView {
             if let omitted { omissions.insert(omitted) }
             guard let placed, let clip else { return }
             let string = NSString(string: placed.string), source = LoomFindGlyphSource(string, without: []), room = budget
-            budget = placed.glyphs.count <= room ? room - placed.glyphs.count : -1
+            _ = LoomFindTextRules.spend(placed.glyphs.count, from: &budget)
             var group = LoomFindGlyphGroup()
             for glyph in placed.glyphs.prefix(room) {
                 let ink = LoomFindGlyphSource.Ink(position: .zero, advance: glyph.rect.width, ascent: glyph.rect.height, descent: 0)
@@ -117,7 +117,7 @@ extension LoomView {
             segments += state.registry.add(group, of: string) { LoomRenderedTextState.Entry(element: element, text: string, sourceRange: $0, glyphs: $1) }
         }
         func visit(_ element: Element) {
-            guard budget >= 0, !element.style.hidden, element.style.opacity > 0 else { return }
+            guard budget >= 0, LoomFindTextRules.isElementVisible(hidden: element.style.hidden, opacity: element.style.opacity) else { return }
             if element.isLazy, element.children.count < element.rowCount { omissions.insert(.unrealizedContent) }
             if element.kind.isScroll { state.scrolls.append(.init(element: element, offset: element.scrollOffset)) }
             if element.kind == .text { read(element) }

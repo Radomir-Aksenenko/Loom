@@ -3,9 +3,6 @@ import Foundation
 import LoomCore
 
 final class TextDrag {
-    private static let labelLength = 60
-    private static let edge: CGFloat = 12
-
     let source: Field
     let pressed: FieldSpot
     let text: String
@@ -22,8 +19,7 @@ final class TextDrag {
     init(_ source: Field, _ pressed: FieldSpot, from start: CGPoint) {
         (self.source, self.pressed, edit, text) = (source, pressed, source.edit, source.edit.selected)
         (self.start, pointer) = (start, start)
-        let line = LoomSingleLine.flattened(text)
-        label = line.count > Self.labelLength ? line.prefix(Self.labelLength) + "\u{2026}" : line
+        label = LoomTextDrop.previewLabel(text)
     }
 
     var cursor: UInt32 {
@@ -36,7 +32,7 @@ final class TextDrag {
     }
 
     func lift(at p: CGPoint) -> Bool {
-        if !isActive { isActive = hypot(p.x - start.x, p.y - start.y) >= LoomTextDrop.threshold }
+        if !isActive { isActive = LoomTextDrop.hasLifted(from: start, to: p) }
         return isActive
     }
 
@@ -56,10 +52,6 @@ final class TextDrag {
     }
 
     static func pull(_ p: CGPoint, in area: CGRect) -> CGPoint {
-        func distance(_ at: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
-            let zone = min(edge, (high - low) / 4)
-            return at < low + zone ? at - low - zone : max(0, at - high + zone)
-        }
-        return CGPoint(x: distance(p.x, area.minX, area.maxX), y: distance(p.y, area.minY, area.maxY))
+        LoomTextDrop.autoscrollDelta(at: p, in: area)
     }
 }

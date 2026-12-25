@@ -1208,8 +1208,7 @@ struct GPUIGlyphRun {
 extension TextBox {
     func forEachFindGlyph(revealed: Bool, color: CGColor, budget: inout Int, _ visit: (LoomFindGlyph) -> Void) {
         func spend(_ count: Int) -> Bool {
-            budget = count <= budget ? budget - count : -1
-            return budget >= 0
+            LoomFindTextRules.spend(count, from: &budget)
         }
         func range(of run: CTRun) -> Range<Int> {
             let range = run.characterRange
