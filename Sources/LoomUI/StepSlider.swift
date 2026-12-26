@@ -142,8 +142,8 @@ final class StepSliderLayer: LoomLayer {
     private func layoutTexts(_ g: LoomStepSliderGeometry, colors: (accent: CGColor, gray: CGColor, text: CGColor, card: CGColor, border: CGColor)) {
         let markers = box?.markers ?? []
         let titles = box?.titles ?? []
-        let labels = LoomStepSliderLabels(titles: titles.count, options: options)
-        let shown = labels.titles == .none ? [] : titles
+        let labels = LoomStepSliderLabels(titles: titles.count, options: options, in: g)
+        let shown = labels.steps.compactMap { titles.indices.contains($0) ? titles[$0] : nil }
         sync(&markerLayers, markers.count)
         sync(&titleLayers, shown.count)
         sync(&imageLayers, labels.pictures.count)
@@ -306,8 +306,8 @@ final class StepSliderLayer: LoomLayer {
         restoreThumb()
     }
 
-    func step(_ delta: Int) -> Int? {
-        guard let next = state.step(delta) else { return nil }
+    func step(_ delta: Int) -> LoomStepSliderState.Step? {
+        guard let next = state.step(by: delta) else { return nil }
         cancelPendingSelection()
         LoomLayerTransaction.still { showPosition() }
         updateLens(from: nil, animation: .immediate)

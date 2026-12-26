@@ -53,6 +53,16 @@ public struct LoomStepSliderSettle: Equatable {
 }
 
 public struct LoomStepSliderState {
+    public struct Step: Equatable {
+        public let index: Int
+        public let changes: Bool
+
+        public init(index: Int, changes: Bool) {
+            self.index = index
+            self.changes = changes
+        }
+    }
+
     public struct Release: Equatable {
         public let from: CGFloat
         public let index: Int
@@ -153,7 +163,7 @@ public struct LoomStepSliderState {
         return Release(from: from, index: current, changes: changes)
     }
 
-    package mutating func cancelPress() -> Bool {
+    public mutating func cancelPress() -> Bool {
         guard tracking else { return false }
         press = nil
         current = hostCurrent
@@ -161,18 +171,30 @@ public struct LoomStepSliderState {
         return true
     }
 
-    package mutating func dropCommit() { committed = nil }
+    public mutating func dropCommit() { committed = nil }
 
     public mutating func report(_ index: Int) { reported = index }
 
-    public mutating func step(_ delta: Int) -> Int? {
-        guard count > 0 else { return nil }
-        let next = min(count - 1, max(0, current + delta))
+    public mutating func step(_ delta: Int) -> Int? { step(by: delta)?.index }
+
+    public mutating func step(by delta: Int) -> Step? {
+        guard !tracking, count > 0 else { return nil }
+        return select(min(count - 1, max(0, current + delta)))
+    }
+
+    public mutating func step(to value: Double) -> Step? {
+        guard !tracking, count > 0 else { return nil }
+        return select(LoomStepSliderGeometry.index(of: value, count: count))
+    }
+
+    private mutating func select(_ next: Int) -> Step? {
         guard next != current else { return nil }
         committed = nil
         current = next
         settle = nil
-        return next
+        let changes = hostCurrent != next || (reported ?? next) != next
+        if changes { reported = next }
+        return Step(index: next, changes: changes)
     }
 
     private mutating func move(from position: CGFloat, reduceMotion: Bool, time: TimeInterval) {

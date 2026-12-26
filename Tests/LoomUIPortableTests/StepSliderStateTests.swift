@@ -201,4 +201,23 @@ final class StepSliderStateTests: XCTestCase {
         var empty = shown(count: 0)
         XCTAssertNil(empty.step(1))
     }
+
+    func testSteppingIgnoresActiveDragAndSuppressesUnreportedRoundTripToHostStep() {
+        var state = shown(1)
+        _ = press(&state, step: 3)
+        XCTAssertTrue(state.tracking)
+        XCTAssertNil(state.step(-1))
+        XCTAssertNil(state.step(by: -1))
+        XCTAssertNil(state.step(to: 0))
+        XCTAssertEqual(state.current, 3)
+
+        XCTAssertEqual(state.release(reduceMotion: false, time: 10), .init(from: 3, index: 3, changes: true))
+        XCTAssertEqual(state.step(to: 1), .init(index: 1, changes: false))
+        XCTAssertNil(state.heldUntil)
+        XCTAssertEqual(state.current, 1)
+
+        XCTAssertEqual(state.step(by: 1), .init(index: 2, changes: true))
+        XCTAssertEqual(state.step(by: -1), .init(index: 1, changes: true))
+        XCTAssertNil(state.step(to: 1))
+    }
 }

@@ -139,3 +139,69 @@ public struct LoomStepSliderGeometry: Equatable {
         return (0..<count).map { CGRect(x: center($0) - 10, y: y, width: 20, height: 20) }
     }
 }
+
+public struct LoomStepSliderLabels: Equatable {
+    public enum Titles: Equatable { case none, caption, steps }
+
+    public let titles: Titles
+    public let steps: [Int]
+    public let images: [String]
+
+    public init(titles count: Int, options: [LoomStepOption], in geometry: LoomStepSliderGeometry? = nil) {
+        if count == 1 {
+            let hasCaption = options.isEmpty || options.first?.title.isEmpty == false
+            titles = hasCaption ? .caption : .none
+            steps = hasCaption ? [0] : []
+            images = []
+            return
+        }
+        guard count > 1, count == options.count, geometry.map({ $0.per > 0 }) ?? true else {
+            (titles, steps, images) = (.none, [], [])
+            return
+        }
+        let stride = max(1, geometry?.titleStride ?? 1)
+        var next = 0, kept: [Int] = []
+        for (index, option) in options.enumerated() where !option.title.isEmpty || !option.image.isEmpty {
+            guard index >= next || index == count - 1 else { continue }
+            next = index + stride
+            kept.append(index)
+        }
+        titles = kept.isEmpty ? .none : .steps
+        steps = kept
+        images = kept.map { options[$0].image }
+    }
+
+    public var pictures: [String] { images.filter { !$0.isEmpty } }
+
+    public func frames(in geometry: LoomStepSliderGeometry, titles sizes: [CGSize], pictures: [CGSize?]) -> (titles: [CGRect], pictures: [CGRect]) {
+        guard titles == .steps else { return (sizes.prefix(steps.count).map { geometry.captionRect(size: $0) }, []) }
+        var frames: (titles: [CGRect], pictures: [CGRect]) = ([], [])
+        for (offset, step) in steps.enumerated() where offset < sizes.count {
+            let picture: CGSize? = images[offset].isEmpty ? nil : pictures[frames.pictures.count] ?? .zero
+            let placed = geometry.titleRects(step, title: sizes[offset], image: picture)
+            frames.titles.append(placed.title)
+            if let image = placed.image { frames.pictures.append(image) }
+        }
+        return frames
+    }
+}
+
+public struct LoomStepSliderInk<Color: Equatable> {
+    private struct Key: Equatable {
+        let texts: [UInt64]
+        let images: [String]
+        let colors: [Color]
+        let scale: CGFloat
+    }
+
+    private var drawn: Key?
+
+    public init() {}
+
+    public mutating func changes(texts: [UInt64], images: [String], colors: [Color], scale: CGFloat) -> Bool {
+        let next = Key(texts: texts, images: images, colors: colors, scale: scale)
+        guard next != drawn else { return false }
+        drawn = next
+        return true
+    }
+}

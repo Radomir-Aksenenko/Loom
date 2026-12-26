@@ -9,9 +9,10 @@ final class StepThumb {
 
     init(_ element: Element) { self.element = element }
 
-    func stopWaiting() {
+    func stopWaiting(droppingCommit: Bool = true) {
         waiting?.cancel()
         waiting = nil
+        if droppingCommit { state.dropCommit() }
     }
 }
 
@@ -48,7 +49,10 @@ extension Screen {
     }
 
     func releaseStep(_ e: Element) {
-        guard !e.style.disabled, !isBusy(e) else { return painter.stepThumbs[ObjectIdentifier(e)] = nil }
+        guard !e.style.disabled, !isBusy(e) else {
+            painter.stepThumbs.removeValue(forKey: ObjectIdentifier(e))?.stopWaiting()
+            return
+        }
         guard let thumb = painter.stepThumbs[ObjectIdentifier(e)], let release = thumb.state.release(reduceMotion: reducesMotion, time: clock.now) else { return }
         moveLens(thumb, from: release.from)
         guard release.changes else { return }
@@ -59,7 +63,7 @@ extension Screen {
 
     private func report(_ thumb: StepThumb) {
         guard let index = thumb.waiting?.index else { return }
-        thumb.stopWaiting()
+        thumb.stopWaiting(droppingCommit: false)
         guard !thumb.element.style.disabled, LoomLazyAnchor.isAttached(thumb.element, in: runtime) else { return }
         thumb.state.report(index)
         change(thumb.element, .int(index))
@@ -72,9 +76,10 @@ extension Screen {
 
     func chooseStep(_ step: Double, in e: Element) {
         let thumb = stepThumb(e)
-        guard let index = thumb.state.step(LoomStepSliderGeometry.index(of: step, count: e.style.stepCount) - thumb.state.current) else { return }
+        guard let next = thumb.state.step(to: step) else { return }
         thumb.stopWaiting()
-        change(e, .int(index))
+        moveLens(thumb)
+        if next.changes { change(e, .int(next.index)) } else { loom_host_redraw() }
     }
 
     func followSteps(dragged: Element?, at time: Double) {
@@ -83,7 +88,10 @@ extension Screen {
             _ = thumb.state.show(currentValue(e.style), count: e.style.stepCount, changed: false, at: time)
             if thumb.lens.isInstalled { moveLens(thumb) }
             let rests = thumb.state.tracking || thumb.waiting == nil && thumb.state.heldUntil == nil && thumb.state.settle(at: time) == nil && thumb.lens.look(at: time) == nil
-            if rests && e !== dragged || e.style.disabled || !LoomLazyAnchor.isAttached(e, in: runtime) { painter.stepThumbs[id] = nil }
+            if rests && e !== dragged || e.style.disabled || !LoomLazyAnchor.isAttached(e, in: runtime) {
+                thumb.stopWaiting()
+                painter.stepThumbs[id] = nil
+            }
         }
     }
 }
@@ -130,22 +138,16 @@ extension Painter {
         upright { c in
             let text = palette.ink(.token("text"), "text")
             for (index, block) in markers.enumerated() { write(block, track.markerRect(index, size: block.size), text, on: c) }
-            guard s.stepsTitled, track.per > 0 else { return }
+            let options = s.stepsTitled ? LoomStepOption.read(s.steps) : []
+            let labels = LoomStepSliderLabels(titles: options.count, options: options, in: track)
+            guard labels.titles != .none else { return }
             let face = palette.face(FontSpec(size: 12)), secondary = palette.ink(.token("secondary"), "secondary")
-            var next = 0
-            for (step, option) in LoomStepOption.read(s.steps).enumerated() where !option.title.isEmpty || !option.image.isEmpty {
-                guard step >= next || step == track.count - 1 else { continue }
-                next = step + track.titleStride
-                let block = type.line(option.title, face, Ink(0, 0, 0))
-                guard track.count > 1 else {
-                    write(block, track.captionRect(size: block.size), secondary, on: c)
-                    continue
-                }
-                let picture: CGSize? = option.image.isEmpty ? nil : images.size(option.image) ?? .zero
-                let frames = track.titleRects(step, title: block.size, image: picture)
-                if let frame = frames.image, !frame.isEmpty { image(e, self.face(e, option.image), c, place(frame), Radii()) }
-                write(block, frames.title, secondary, on: c)
+            let blocks = labels.steps.map { type.line(options[$0].title, face, Ink(0, 0, 0)) }
+            let placed = labels.frames(in: track, titles: blocks.map(\.size), pictures: labels.pictures.map(images.size))
+            for (name, frame) in zip(labels.pictures, placed.pictures) where !frame.isEmpty {
+                image(e, self.face(e, name), c, place(frame), Radii())
             }
+            for (block, frame) in zip(blocks, placed.titles) { write(block, frame, secondary, on: c) }
         }
         func drawThumb(_ c: Canvas) { c.fill(place(knob), Radii(10), Ink(1, 1, 1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator")) }
         guard let lens = stepThumbs[ObjectIdentifier(e)]?.lens.look(at: time) else { return drawThumb(c) }

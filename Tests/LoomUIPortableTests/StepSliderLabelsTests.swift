@@ -79,4 +79,29 @@ final class StepSliderLabelsTests: XCTestCase {
         XCTAssertEqual(lifted.thumbOpacity(covered: true), 0)
         XCTAssertEqual(lifted.thumbOpacity(covered: false), 1)
     }
+
+    func testCrowdedAndZeroWidthTracksStrideStepsAndKeepSingleCaption() {
+        let crowdedTrack = LoomStepSliderGeometry(size: CGSize(width: 60, height: 70), count: 11, insets: Insets(top: 12, leading: 14, bottom: 12, trailing: 14), titled: true, markerWidths: [], scale: 1)
+        let allTitled = (0..<11).map { LoomStepOption(title: "\($0)", image: "", label: "\($0)") }
+        let crowded = LoomStepSliderLabels(titles: 11, options: allTitled, in: crowdedTrack)
+        XCTAssertEqual(crowdedTrack.titleStride, 2)
+        XCTAssertEqual(crowded.titles, .steps)
+        XCTAssertEqual(crowded.steps, [0, 2, 4, 6, 8, 10])
+
+        let sparse = [0: "First", 5: "Middle", 10: "Last"]
+        let sparseOptions = (0..<11).map { LoomStepOption(title: sparse[$0] ?? "", image: "", label: "") }
+        XCTAssertEqual(LoomStepSliderLabels(titles: 11, options: sparseOptions, in: crowdedTrack).steps, [0, 5, 10])
+
+        let collapsedMulti = LoomStepSliderGeometry(size: CGSize(width: 20, height: 70), count: 4, insets: Insets(top: 12, leading: 14, bottom: 12, trailing: 14), titled: true, markerWidths: [], scale: 1)
+        XCTAssertEqual(collapsedMulti.per, 0)
+        XCTAssertEqual(LoomStepSliderLabels(titles: 4, options: options(["", "", "", ""]), in: collapsedMulti).titles, .none)
+
+        let collapsedSingle = LoomStepSliderGeometry(size: CGSize(width: 20, height: 70), count: 1, insets: Insets(top: 12, leading: 14, bottom: 12, trailing: 14), titled: true, markerWidths: [], scale: 1)
+        XCTAssertEqual(collapsedSingle.per, 0)
+        let caption = LoomStepSliderLabels(titles: 1, options: [LoomStepOption(title: "Auto", image: "sun", label: "Auto")], in: collapsedSingle)
+        XCTAssertEqual(caption.titles, .caption)
+        XCTAssertEqual(caption.steps, [0])
+        XCTAssertEqual(caption.pictures, [])
+        XCTAssertEqual(LoomStepSliderLabels(titles: 1, options: [LoomStepOption(title: "", image: "sun", label: "")], in: collapsedSingle).titles, .none)
+    }
 }
